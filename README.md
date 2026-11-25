@@ -207,6 +207,8 @@ Developer mengubah kode di laptop
   -> verifikasi health check dan website
 ```
 
+Ringkasnya, aplikasi dikembangkan dengan Next.js/React di laptop; backend memvalidasi permintaan dan PostgreSQL menyimpan data. Setelah perubahan diuji lalu di-push ke GitHub, VPS mengambil kode terbaru dan Docker Compose membangun aplikasi serta menjalankan migration database. Caddy mengarahkan domain ke aplikasi dan melayani HTTPS. Terakhir, health check memastikan aplikasi dan database tersambung.
+
 Setelah deployment berhasil, aplikasi tetap berjalan di VPS walaupun laptop dimatikan. Docker Desktop laptop hanya dibutuhkan untuk pengembangan lokal atau pengujian dengan database lokal.
 
 ## 8. Deployment production saat ini
