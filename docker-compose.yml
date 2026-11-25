@@ -1,0 +1,16 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: inventra-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: inventra
+      POSTGRES_USER: inventra
+      POSTGRES_PASSWORD: inventra
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - inventra_pgdata:/var/lib/postgresql/data
+
+volumes:
+  inventra_pgdata:

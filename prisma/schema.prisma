@@ -1,0 +1,161 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  SUPER_ADMIN
+  ADMIN_PT
+  EMPLOYEE
+  MANAGEMENT
+}
+
+enum AssetStatus {
+  AVAILABLE
+  ASSIGNED
+  BORROWED
+  IN_SERVICE
+  DAMAGED
+  RETIRED
+}
+
+enum AssetAction {
+  CREATED
+  UPDATED
+  ASSIGNED
+  RETURNED
+  BORROW_REQUESTED
+  BORROW_APPROVED
+  BORROW_REJECTED
+  BORROW_RETURNED
+  DAMAGED
+  SERVICED
+  RETIRED
+}
+
+enum BorrowStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  RETURNED
+  OVERDUE
+}
+
+model Company {
+  id        String   @id @default(cuid())
+  name      String
+  code      String   @unique
+  city      String?
+  active    Boolean  @default(true)
+  users     User[]
+  assets    Asset[]
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model User {
+  id           String        @id @default(cuid())
+  name         String
+  email        String        @unique
+  passwordHash String
+  role         Role
+  active       Boolean       @default(true)
+  companyId    String?
+  company      Company?      @relation(fields: [companyId], references: [id])
+  holdings     AssetHolding[]
+  borrowings   Borrowing[]   @relation("Borrower")
+  approvals    Borrowing[]   @relation("Approver")
+  history      AssetHistory[]
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+}
+
+model Asset {
+  id              String         @id @default(cuid())
+  code            String
+  name            String
+  category        String
+  companyId       String
+  company         Company        @relation(fields: [companyId], references: [id])
+  serialNumber    String?
+  location        String?
+  status          AssetStatus    @default(AVAILABLE)
+  purchaseDate    DateTime?
+  purchasePrice   Decimal?       @db.Decimal(15, 2)
+  warrantyUntil   DateTime?
+  notes           String?
+  holding         AssetHolding?
+  borrowings      Borrowing[]
+  history         AssetHistory[]
+  attachments     AssetAttachment[]
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+
+  @@unique([companyId, code])
+  @@unique([serialNumber])
+  @@index([companyId, status])
+  @@index([category])
+}
+
+model AssetHolding {
+  id        String   @id @default(cuid())
+  assetId   String   @unique
+  asset     Asset    @relation(fields: [assetId], references: [id])
+  userId    String
+  user      User     @relation(fields: [userId], references: [id])
+  startedAt DateTime @default(now())
+  endedAt   DateTime?
+}
+
+model Borrowing {
+  id          String       @id @default(cuid())
+  assetId     String
+  asset       Asset        @relation(fields: [assetId], references: [id])
+  borrowerId  String
+  borrower    User         @relation("Borrower", fields: [borrowerId], references: [id])
+  approverId  String?
+  approver    User?        @relation("Approver", fields: [approverId], references: [id])
+  status      BorrowStatus @default(PENDING)
+  purpose     String?
+  dueAt       DateTime
+  approvedAt  DateTime?
+  returnedAt  DateTime?
+  returnNotes String?
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+
+  @@index([assetId, status])
+  @@index([borrowerId, status])
+}
+
+model AssetHistory {
+  id        String      @id @default(cuid())
+  assetId   String
+  asset     Asset       @relation(fields: [assetId], references: [id])
+  actorId   String?
+  actor     User?       @relation(fields: [actorId], references: [id])
+  action    AssetAction
+  oldStatus AssetStatus?
+  newStatus AssetStatus?
+  notes     String?
+  createdAt DateTime    @default(now())
+
+  @@index([assetId, createdAt])
+}
+
+model AssetAttachment {
+  id        String   @id @default(cuid())
+  assetId   String
+  asset     Asset    @relation(fields: [assetId], references: [id], onDelete: Cascade)
+  name      String
+  fileName  String
+  mimeType  String
+  size      Int
+  createdAt DateTime @default(now())
+
+  @@index([assetId, createdAt])
+}
