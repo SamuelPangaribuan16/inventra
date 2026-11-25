@@ -306,7 +306,184 @@ Konfigurasi saat ini menggunakan volume persisten tetapi **belum memasang backup
 
 Tanpa backup file lampiran, metadata lampiran di database bisa tersisa sementara file aslinya hilang.
 
-## 11. Keterbatasan saat ini dan pekerjaan lanjutan
+## 11. Memantau dan merawat VPS
+
+Tidak ada dashboard maintenance VPS di dalam Inventra. Pantau server melalui panel provider Sumopod dan terminal SSH.
+
+### Panel Sumopod
+
+- Buka VPS `semm_vps`, lalu tab **Usage** untuk melihat metrik pemakaian yang disediakan provider.
+- Tab **Access** menampilkan alamat dan cara akses VPS.
+- Tab **Firewall** mengatur filter jaringan di sisi provider. Batasi aturan masuk ke TCP `22`, `80`, dan `443`; hapus aturan `Allow All`. Firewall UFW di Ubuntu juga harus tetap aktif dengan aturan yang sesuai.
+- Periksa masa aktif/penagihan melalui **Renew**. Gunakan **Upgrade** jika kapasitas tidak lagi cukup.
+
+Panel provider dan UFW adalah dua lapisan firewall berbeda. Jangan menghapus aturan SSH `22` saat sedang mengelola firewall, dan biarkan sesi SSH yang aktif tetap terbuka sampai koneksi baru berhasil diuji.
+
+### Pemeriksaan rutin melalui SSH
+
+Jalankan setiap perintah secara terpisah setelah login SSH ke VPS.
+
+Status container:
+
+```bash
+cd ~/inventra
+```
+
+```bash
+sudo docker compose --env-file deploy/production.env -f docker-compose.production.yml ps
+```
+
+Container `app` dan `postgres` seharusnya berstatus `healthy`. Container `migrate` yang menampilkan `Exited (0)` setelah migration selesai adalah normal.
+
+### Menyalakan dan mematikan Docker di VPS
+
+Periksa apakah layanan Docker berjalan:
+
+```bash
+sudo systemctl is-active docker
+```
+
+Output `active` berarti layanan Docker hidup, tetapi belum tentu aplikasi Inventra berjalan. Pastikan juga container `app` dan `postgres` berstatus `healthy` dengan perintah `docker compose ... ps` di atas, lalu cek endpoint health.
+
+Jika layanan Docker berhenti, nyalakan:
+
+```bash
+sudo systemctl start docker
+```
+
+Untuk menyalakan layanan Docker otomatis saat VPS boot:
+
+```bash
+sudo systemctl enable docker
+```
+
+Setelah Docker hidup, mulai aplikasi Inventra:
+
+```bash
+cd ~/inventra
+```
+
+```bash
+sudo docker compose --env-file deploy/production.env -f docker-compose.production.yml up -d
+```
+
+Untuk menghentikan aplikasi dan database sementara tanpa menghapus datanya:
+
+```bash
+sudo docker compose --env-file deploy/production.env -f docker-compose.production.yml stop
+```
+
+Perintah `stop` membuat website dan database tidak tersedia sampai container dinyalakan kembali dengan `up -d`. Untuk menghentikan seluruh layanan Docker di VPS, termasuk kemungkinan container lain:
+
+```bash
+sudo systemctl stop docker
+```
+
+Jangan menghentikan layanan Docker pada VPS jika website harus tetap online. Jangan memakai `down -v`; opsi tersebut dapat menghapus volume database dan lampiran.
+
+Tes aplikasi, HTTPS, dan koneksi database:
+
+```bash
+curl --fail --show-error https://app.inventraapp.my.id/api/health
+```
+
+Respons sehat berisi `{"status":"ok","database":"connected"}`.
+
+### Melihat isi database melalui SSH
+
+Untuk pemeriksaan langsung, jalankan perintah berikut di terminal SSH VPS, bukan di PowerShell laptop. Database tidak dipublikasikan ke internet; jangan membuka port `5432`.
+
+Masuk ke folder aplikasi:
+
+```bash
+cd ~/inventra
+```
+
+Buka prompt PostgreSQL melalui container:
+
+```bash
+sudo docker compose --env-file deploy/production.env -f docker-compose.production.yml exec postgres psql -U inventra -d inventra
+```
+
+Di prompt `inventra=#`, tampilkan daftar tabel:
+
+```sql
+\dt
+```
+
+Contoh query baca-saja untuk melihat beberapa aset:
+
+```sql
+SELECT "code", "name", "category", "status" FROM "Asset" LIMIT 10;
+```
+
+Untuk melihat perusahaan:
+
+```sql
+SELECT "name", "code", "active" FROM "Company";
+```
+
+Keluar dari prompt PostgreSQL:
+
+```sql
+\q
+```
+
+Gunakan halaman Inventra untuk melihat dan mengelola data sehari-hari. Hindari perintah SQL yang mengubah atau menghapus data production kecuali sudah memahami dampaknya dan memiliki backup.
+
+Periksa beban sistem, RAM, dan ruang disk:
+
+```bash
+uptime
+```
+
+```bash
+free -h
+```
+
+```bash
+df -h /
+```
+
+Perhatikan load CPU, RAM yang tersedia, dan ruang disk yang tersisa. Database, image Docker, serta lampiran menggunakan ruang di disk VPS. Spesifikasi VPS yang sedang dipakai sekitar 2 vCPU, 2 GiB RAM, dan 40 GB disk; jika ruang atau RAM terus menipis, kurangi beban atau rencanakan upgrade.
+
+Status Caddy:
+
+```bash
+sudo systemctl status caddy --no-pager
+```
+
+Jika aplikasi bermasalah, periksa log terbaru saja:
+
+```bash
+sudo docker compose --env-file deploy/production.env -f docker-compose.production.yml logs --tail=100 app
+```
+
+```bash
+sudo docker compose --env-file deploy/production.env -f docker-compose.production.yml logs --tail=100 postgres
+```
+
+Jangan membagikan log mentah ke publik; log dapat berisi email pengguna, data operasional, atau informasi sensitif.
+
+### Pembaruan keamanan Ubuntu
+
+Lakukan pembaruan keamanan secara berkala pada waktu maintenance:
+
+```bash
+sudo apt update
+```
+
+```bash
+sudo apt upgrade
+```
+
+Baca prompt yang tampil sebelum menyetujui pembaruan. Jika pembaruan memasang kernel baru, jadwalkan reboot. SSH akan terputus saat reboot; tunggu server hidup, sambungkan lagi, lalu verifikasi dengan `uname -r`. Jangan menjalankan `do-release-upgrade` untuk berpindah versi Ubuntu tanpa rencana migrasi dan backup.
+
+Jangan gunakan `docker compose down -v`, `docker volume prune`, atau `docker system prune --volumes` sebagai langkah rutin. Perintah tersebut dapat menghapus data production.
+
+Monitoring berbasis alert dan backup otomatis belum dikonfigurasi. Untuk cara menyiapkan backup database serta lampiran, lihat bagian [Backup wajib](#backup-wajib).
+
+## 12. Keterbatasan saat ini dan pekerjaan lanjutan
 
 Hal-hal ini perlu diketahui sebelum operasional penuh atau membagikan situs secara luas:
 
@@ -322,7 +499,7 @@ Hal-hal ini perlu diketahui sebelum operasional penuh atau membagikan situs seca
 
 README ini mencatat kondisi yang ditemukan pada kode saat dibuat. Perbarui bagian ini setiap kali keterbatasan diperbaiki.
 
-## 12. Troubleshooting singkat
+## 13. Troubleshooting singkat
 
 ### Tidak bisa login
 
@@ -359,7 +536,7 @@ Jangan menyalin log atau output yang berisi secret ke chat publik. Jangan jalank
 - Manajemen hanya memiliki akses baca.
 - Verifikasi bahwa akun aktif dan bukan pendaftar yang masih menunggu persetujuan.
 
-## 13. Endpoint API utama
+## 14. Endpoint API utama
 
 Semua endpoint yang memuat data sensitif memerlukan autentikasi dan otorisasi sesuai role.
 
@@ -376,7 +553,7 @@ Semua endpoint yang memuat data sensitif memerlukan autentikasi dan otorisasi se
 
 Transisi penting aset dan peminjaman memakai transaksi database dan menulis histori. Endpoint bukan pengganti UI; akses langsung tetap harus mengikuti aturan otorisasi.
 
-## 14. Struktur repository
+## 15. Struktur repository
 
 - `src/app/page.tsx` — halaman utama, dashboard, form, dan tampilan pengguna.
 - `src/app/api/` — handler API backend.
@@ -393,7 +570,7 @@ Transisi penting aset dan peminjaman memakai transaksi database dan menulis hist
 - `deploy/production.env.example` — template environment tanpa secret.
 - `tests/security-api.test.ts` — tes akses role, tenant, autentikasi, dan lampiran.
 
-## 15. Daftar istilah
+## 16. Daftar istilah
 
 - **Aset:** barang yang dicatat dan dimiliki suatu PT.
 - **PT/tenant:** organisasi pemilik data aset; Admin PT dan Karyawan dibatasi ke PT terkait.
