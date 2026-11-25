@@ -129,6 +129,8 @@ export default function Home() {
   const [loggingOut, setLoggingOut] = useState(false);
   const [activeView, setActiveView] = useState<"dashboard" | "borrowings" | "companies" | "users">("dashboard");
   const [companies, setCompanies] = useState<Company[]>([]);
+  const [companiesLoading, setCompaniesLoading] = useState(false);
+  const [companiesError, setCompaniesError] = useState("");
   const [managedUsers, setManagedUsers] = useState<ManagedUser[]>([]);
   const [companyModal, setCompanyModal] = useState(false);
   const [userModal, setUserModal] = useState(false);
@@ -154,6 +156,8 @@ export default function Home() {
   const [company, setCompany] = useState("Semua PT");
   const [status, setStatus] = useState("Semua status");
   const [modal, setModal] = useState(false);
+  const [assetError, setAssetError] = useState("");
+  const [savingAsset, setSavingAsset] = useState(false);
   const [selected, setSelected] = useState<Asset | null>(null);
   const [mobileMenu, setMobileMenu] = useState(false);
 
@@ -213,10 +217,21 @@ export default function Home() {
   }
 
   async function loadCompanies() {
-    const response = await fetch("/api/companies");
-    if (!response.ok) return;
-    const data = await response.json();
-    setCompanies(data.companies);
+    setCompaniesLoading(true);
+    setCompaniesError("");
+    try {
+      const response = await fetch("/api/companies");
+      const data = await response.json().catch(() => null);
+      if (!response.ok || !Array.isArray(data?.companies)) {
+        setCompaniesError(data?.message || "Daftar PT gagal dimuat.");
+        return;
+      }
+      setCompanies(data.companies);
+    } catch {
+      setCompaniesError("Tidak dapat memuat daftar PT. Coba muat ulang halaman.");
+    } finally {
+      setCompaniesLoading(false);
+    }
   }
 
   async function loadUsers() {
@@ -464,24 +479,35 @@ export default function Home() {
 
   async function addAsset(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    setAssetError("");
+    setSavingAsset(true);
     const form = new FormData(event.currentTarget);
-    const companyName = String(form.get("company"));
     const category = String(form.get("category"));
-    const response = await fetch("/api/assets", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        companyName,
-        name: form.get("name"),
-        category,
-        serialNumber: form.get("serial") || undefined,
-        location: form.get("location") || undefined,
-        warrantyUntil: form.get("warranty") || undefined,
-      }),
-    });
-    if (!response.ok) return;
-    setModal(false);
-    await loadAssets();
+    try {
+      const response = await fetch("/api/assets", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          companyId: form.get("companyId"),
+          name: form.get("name"),
+          category,
+          serialNumber: form.get("serial") || undefined,
+          location: form.get("location") || undefined,
+          warrantyUntil: form.get("warranty") || undefined,
+        }),
+      });
+      const data = await response.json().catch(() => null);
+      if (!response.ok) {
+        setAssetError(data?.message || "Aset gagal disimpan. Periksa data lalu coba lagi.");
+        return;
+      }
+      setModal(false);
+      await loadAssets();
+    } catch {
+      setAssetError("Tidak dapat menghubungi server. Periksa koneksi lalu coba lagi.");
+    } finally {
+      setSavingAsset(false);
+    }
   }
 
   async function addCompany(event: React.FormEvent<HTMLFormElement>) {
@@ -653,16 +679,16 @@ export default function Home() {
               <div><h2>Daftar aset</h2><p>{filtered.length} aset ditampilkan</p></div>
               <div className="header-actions">
                 <button className="secondary-button" onClick={exportCsv}><ArrowDownToLine size={17} />Ekspor CSV</button>
-                <button className="primary-button" onClick={() => setModal(true)}><PackagePlus size={17} />Tambah aset</button>
+                {(sessionUser?.role === "SUPER_ADMIN" || sessionUser?.role === "ADMIN_PT") && (
+                  <button className="primary-button" onClick={() => { setAssetError(""); setModal(true); }}><PackagePlus size={17} />Tambah aset</button>
+                )}
               </div>
             </div>
             <div className="filters">
               <label className="search-box"><Search size={18} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Cari aset, kode, atau serial..." /></label>
               <select value={company} onChange={(event) => setCompany(event.target.value)}>
                 <option>Semua PT</option>
-                <option>PT Maju Jaya Abadi</option>
-                <option>PT Berkah Sinar Lestari</option>
-                <option>PT Karya Sejahtera Mandiri</option>
+                {companies.map((item) => <option key={item.id}>{item.name}</option>)}
               </select>
               <select value={status} onChange={(event) => setStatus(event.target.value)}>
                 <option>Semua status</option>
@@ -906,17 +932,28 @@ export default function Home() {
           <div className="modal">
             <div className="modal-header"><div><h2>Tambah aset baru</h2><p>Kode aset dibuat otomatis</p></div><button onClick={() => setModal(false)} aria-label="Tutup"><X size={20} /></button></div>
             <form onSubmit={addAsset}>
+              {assetError && <div className="login-error">{assetError}</div>}
               <label>Nama aset<input name="name" required placeholder="Contoh: Laptop Staf Admin" /></label>
               <div className="form-grid">
-                <label>Perusahaan<select name="company" required><option>PT Maju Jaya Abadi</option><option>PT Berkah Sinar Lestari</option><option>PT Karya Sejahtera Mandiri</option></select></label>
+                <label>Perusahaan
+                  <select name="companyId" required defaultValue="" disabled={companiesLoading || companies.length === 0 || Boolean(companiesError)}>
+                    <option value="" disabled>{companiesLoading ? "Memuat daftar PT..." : "Pilih PT pemilik aset"}</option>
+                    {companies.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+                  </select>
+                </label>
                 <label>Kategori<select name="category" required><option>Laptop</option><option>PC Desktop</option><option>Monitor</option><option>Printer</option><option>Jaringan</option><option>Furnitur</option><option>Aksesoris</option><option>Lainnya</option></select></label>
               </div>
+              {companiesError ? (
+                <div className="login-error">{companiesError}</div>
+              ) : companies.length === 0 && !companiesLoading ? (
+                <p className="form-hint">Belum ada PT aktif. Super Admin perlu menambahkan PT terlebih dahulu di menu Perusahaan.</p>
+              ) : null}
               <div className="form-grid">
                 <label>Serial number<input name="serial" placeholder="Opsional" /></label>
                 <label>Garansi sampai<input name="warranty" type="date" /></label>
               </div>
               <label>Lokasi atau ruangan<input name="location" placeholder="Contoh: Jakarta - Lantai 2" /></label>
-              <div className="modal-actions"><button type="button" className="secondary-button" onClick={() => setModal(false)}>Batal</button><button type="submit" className="primary-button">Simpan aset</button></div>
+              <div className="modal-actions"><button type="button" className="secondary-button" onClick={() => setModal(false)}>Batal</button><button type="submit" className="primary-button" disabled={savingAsset || companiesLoading || companies.length === 0 || Boolean(companiesError)}>{savingAsset ? "Menyimpan..." : "Simpan aset"}</button></div>
             </form>
           </div>
         </div>

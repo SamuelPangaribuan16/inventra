@@ -1,10 +1,258 @@
-# Inventra — Inventaris Aset IT
+# Inventra — Panduan Aplikasi Inventaris Aset IT
 
-MVP multi-PT menggunakan Next.js, TypeScript, PostgreSQL, Prisma, dan Docker.
+Dokumen ini menjelaskan tujuan Inventra, cara kerja aplikasi, peran pengguna, alur aset dan peminjaman, teknologi yang digunakan, arti Docker/VPS/domain, cara menjalankan aplikasi, proses deployment, pemeliharaan, dan keterbatasan yang diketahui.
 
-## Jalankan lokal
+**Alamat aplikasi production:** <https://app.inventraapp.my.id>
 
-Prasyarat: Node.js 22 LTS, npm, dan Docker Desktop.
+> Jangan menaruh password, token, private key, isi `deploy/production.env`, atau informasi pribadi pengguna di README, GitHub, screenshot, atau chat.
+
+## 1. Ringkasan: Inventra itu apa?
+
+Inventra adalah aplikasi web untuk mencatat dan mengelola aset teknologi informasi milik beberapa PT dalam satu sistem. Contohnya laptop, komputer desktop, monitor, printer, perangkat jaringan, furnitur, dan aksesori.
+
+Dengan Inventra, tim dapat melihat:
+
+- Aset apa yang dimiliki suatu PT.
+- Kode aset, kategori, serial number, lokasi, status, dan pemegang aset.
+- Garansi dan indikator aset yang butuh perhatian.
+- Pengajuan pinjaman, tenggat pengembalian, keputusan Admin, dan kondisi aset setelah kembali.
+- Riwayat aktivitas dan lampiran aset yang aksesnya dibatasi.
+- Ringkasan jumlah aset tersedia, dipakai, dipinjam, rusak, atau diservis.
+
+Tujuan utamanya adalah membuat pencatatan aset lebih terpusat, konsisten, dan mudah ditelusuri. Inventra **bukan** sistem akuntansi, payroll, procurement/pembelian, helpdesk, atau pemantauan perangkat secara otomatis.
+
+## 2. Cara kerja dari sudut pandang pengguna
+
+1. Pengguna membuka domain melalui browser dan masuk dengan email serta password.
+2. Server memeriksa akun, status aktif, dan peran pengguna.
+3. Dashboard memuat data yang boleh dilihat pengguna sesuai cakupan PT dan perannya.
+4. Pengguna mengajukan atau melakukan tindakan yang tersedia baginya.
+5. Backend memvalidasi hak akses dan data, kemudian menyimpan perubahan ke PostgreSQL.
+6. Untuk tindakan penting, aplikasi menulis catatan ke histori aset.
+
+Semua pemeriksaan izin juga dilakukan oleh backend/API; tampilan tombol di browser bukan satu-satunya pengaman. Server tetap menolak permintaan yang tidak diizinkan.
+
+## 3. Siapa yang bisa mengakses dan melakukan apa?
+
+Satu akun memiliki salah satu peran berikut.
+
+| Peran | Cakupan data | Penggunaan utama |
+| --- | --- | --- |
+| **Super Admin** | Semua PT | Menyiapkan PT, akun, dan pengelolaan lintas PT. |
+| **Admin PT** | PT yang terhubung ke akunnya | Mengelola pengguna dan pekerjaan inventaris PT tersebut. |
+| **Manajemen** | Semua PT, akses baca | Melihat aset, nilai perolehan, dashboard, dan pinjaman tanpa mengubahnya. |
+| **Karyawan** | PT sendiri, dengan pembatasan aset | Melihat aset yang relevan dan mengajukan pinjaman. |
+
+### Hak akses per fitur
+
+| Fitur/tindakan | Super Admin | Admin PT | Manajemen | Karyawan |
+| --- | --- | --- | --- | --- |
+| Melihat daftar aset | Semua PT | PT sendiri | Semua PT | Aset tersedia di PT sendiri, aset yang diserahkan kepadanya, dan aset yang sedang dipinjamnya |
+| Melihat nilai perolehan | Ya | Ya, PT sendiri | Ya | Tidak |
+| Membuat PT | Ya | Tidak | Tidak | Tidak |
+| Membuat akun manual | Semua peran | Karyawan PT sendiri saja | Tidak | Tidak |
+| Mendaftar sendiri | Dapat dibuat oleh Super Admin | Dapat dibuat oleh Admin PT | Tidak tersedia sebagai pendaftaran mandiri | Dapat mendaftar sebagai Karyawan; harus menunggu persetujuan |
+| Menambah aset melalui halaman | Ya, pilih PT pemilik aset dari daftar PT aktif | Ya, hanya PT sendiri | Ditolak dan tombol tidak ditampilkan | Ditolak dan tombol tidak ditampilkan |
+| Mengubah detail aset melalui halaman | Belum ada form edit detail di UI | Belum ada form edit detail di UI | Tidak | Tidak |
+| Mengubah status/menyerahkan aset | Endpoint API tersedia; kontrol UI aset belum tersedia | Endpoint API tersedia untuk PT sendiri; kontrol UI aset belum tersedia | Tidak | Tidak |
+| Mengunggah atau menghapus lampiran | Ya, sesuai cakupan API | Ya, untuk PT sendiri | Tidak dapat mengunggah/menghapus | Tidak dapat mengunggah/menghapus |
+| Melihat/mengunduh lampiran | Ya | PT sendiri | Ya | Hanya aset yang diserahkan kepadanya |
+| Mengajukan pinjaman | Ya, termasuk lintas PT | Ya, PT sendiri | Tidak | Ya, PT sendiri |
+| Melihat pinjaman | Semua PT | PT sendiri | Semua PT | Pengajuan miliknya sendiri |
+| Menyetujui/menolak pinjaman | Ya | Ya, PT sendiri | Tidak | Tidak |
+| Memproses pengembalian pinjaman | Ya | Ya, PT sendiri | Tidak | Tidak |
+| Melihat histori aset | Semua PT | PT sendiri | Semua PT | Aset yang diizinkan untuk dilihat |
+
+**Catatan penting:** daftar ini membedakan hak yang diberikan backend dari tombol/form yang tersedia di halaman saat ini. Beberapa endpoint untuk edit detail dan perubahan status aset sudah ada, tetapi belum memiliki kontrol lengkap di UI. Lihat bagian [Keterbatasan saat ini](#13-keterbatasan-saat-ini-dan-pekerjaan-lanjutan).
+
+## 4. Cara akun dibuat
+
+Ada dua jalur pembuatan akun:
+
+### A. Akun dibuat oleh Admin
+
+- Super Admin membuat akun dari menu **Pengguna** dan dapat memilih peran Super Admin, Admin PT, Karyawan, atau Manajemen.
+- Admin PT hanya dapat membuat akun Karyawan dan cakupannya otomatis PT miliknya.
+- Saat akun dibuat langsung oleh Admin, akun dibuat aktif.
+- Password awal diberikan oleh pembuat akun. Jangan membagikannya melalui chat publik; gunakan cara penyerahan yang aman.
+
+### B. Pendaftaran mandiri Karyawan
+
+1. Pengunjung memilih **Daftar sebagai karyawan** pada layar login.
+2. Pengunjung mengisi nama, email, PT aktif, password, dan konfirmasi password.
+3. Sistem selalu memberi peran Karyawan; pengunjung tidak dapat memilih peran Admin.
+4. Akun baru berstatus menunggu persetujuan. Akun belum dapat login sampai Admin PT terkait atau Super Admin menyetujuinya.
+5. Admin PT hanya dapat menyetujui pendaftar dari PT-nya; Super Admin dapat menyetujui pendaftar dari semua PT.
+
+Pendaftaran mandiri saat ini terbuka untuk pengunjung dan belum memiliki verifikasi email atau rate limiting. Belum ada fitur lupa/reset password mandiri. Karena aplikasi sudah bisa diakses publik, jangan umumkan pendaftaran secara luas sebelum kontrol tersebut ditambahkan dan diuji.
+
+## 5. Alur pemakaian aplikasi
+
+### Langkah awal organisasi
+
+1. Super Admin masuk menggunakan akun awal yang dibuat saat deployment.
+2. Super Admin membuat data PT di menu **Perusahaan**.
+3. Super Admin membuat akun Admin PT untuk setiap PT.
+4. Admin PT membuat akun Karyawan atau menyetujui pendaftaran Karyawan.
+5. Admin menyiapkan daftar aset, lalu memproses pengajuan pinjaman melalui menu **Peminjaman**.
+
+### Menambah dan melihat aset
+
+Super Admin dan Admin PT dapat menambah aset. Admin PT hanya boleh menambahkan aset ke PT yang terhubung ke akunnya. Tombol **Tambah Aset** hanya ditampilkan untuk kedua peran tersebut; API juga memeriksa izin yang sama.
+
+Di form **Tambah Aset**, field **Perusahaan** adalah pilihan PT pemilik aset; field tersebut bukan untuk membuat PT baru. PT baru dibuat oleh Super Admin melalui menu **Perusahaan**. Daftar perusahaan pada form aset diambil dari PT aktif yang boleh diakses pengguna. Jika belum ada PT aktif, Super Admin harus membuatnya terlebih dahulu. Form aset juga meminta nama aset, kategori, serial number, lokasi, dan garansi. Kode aset dibuat otomatis berdasarkan kode PT dan kategori. Daftar bisa dicari, difilter, dan diekspor sebagai CSV.
+
+Klik baris aset untuk melihat detail yang tersedia, lampiran, dan histori. Histori mencatat peristiwa seperti aset ditambahkan atau aktivitas peminjaman. Histori dimuat ulang secara berkala saat detail aset dibuka.
+
+### Status aset
+
+Status yang digunakan di model data:
+
+- `AVAILABLE` — tersedia untuk digunakan/dipinjam.
+- `ASSIGNED` — diserahkan tetap kepada pemegang.
+- `BORROWED` — sedang dalam peminjaman yang disetujui.
+- `IN_SERVICE` — sedang diservis.
+- `DAMAGED` — rusak.
+- `RETIRED` — dihapus buku/pensiun.
+
+Dashboard menunjukkan ringkasan dan indikator, termasuk garansi yang akan berakhir dalam 90 hari, aset rusak/servis, dan pinjaman yang melewati tenggat. Perhitungan pinjaman terlambat didasarkan pada tenggat yang sudah lewat.
+
+**Batasan UI:** form web saat ini belum menyediakan seluruh tindakan untuk menyerahkan/melepas aset tetap, mengubah status rusak/servis/dihapus buku, atau mengedit semua detail aset. Sebagian endpoint backend tersedia, tetapi belum terhubung ke kontrol di halaman.
+
+### Alur peminjaman
+
+1. Karyawan, Admin PT, atau Super Admin memilih aset yang statusnya tersedia.
+2. Pemohon mengisi tenggat pengembalian dan tujuan.
+3. Sistem menolak pengajuan untuk aset yang tidak tersedia atau sudah memiliki pengajuan pending.
+4. Admin PT terkait atau Super Admin menyetujui/menolak.
+5. Saat disetujui, status aset berubah menjadi dipinjam.
+6. Admin memproses pengembalian dan memilih kondisi kembali yang tersedia di UI: tersedia atau servis.
+7. Peristiwa pengajuan, keputusan, dan pengembalian dicatat dalam histori aset.
+
+Manajemen tidak dapat mengajukan atau memutuskan pinjaman. Karyawan hanya melihat pinjamannya sendiri dan tidak dapat menyetujui atau menandai pinjaman sebagai kembali.
+
+### Lampiran aset
+
+- Format yang diterima: JPG/JPEG, PNG, WebP, dan PDF.
+- Ukuran maksimum: 5 MB per file.
+- Isi file diperiksa agar sesuai dengan jenis yang dikirim.
+- Berkas disimpan privat pada volume Docker, bukan di folder publik website.
+- Admin PT/Super Admin dapat mengunggah dan menghapus lampiran sesuai cakupan PT.
+- Akses unduh memerlukan sesi login dan izin terhadap aset tersebut.
+
+## 6. Arsitektur aplikasi: frontend, backend, database
+
+Frontend dan backend berada dalam **satu aplikasi Next.js**, bukan dua server terpisah.
+
+| Bagian | Teknologi | Penjelasan sederhana |
+| --- | --- | --- |
+| Frontend | Next.js App Router, React, TypeScript | Halaman yang dilihat dan digunakan dari browser: login, dashboard, daftar aset, peminjaman, perusahaan, dan pengguna. |
+| Backend | Next.js Route Handlers, TypeScript, Zod | Endpoint API yang menerima permintaan dari halaman, memeriksa sesi/peran/cakupan PT, memvalidasi input, lalu menjalankan operasi. |
+| ORM/database client | Prisma | Penghubung bertipe antara kode backend dan database; schema serta migration ada di folder `prisma/`. |
+| Database | PostgreSQL 16 | Penyimpanan akun, PT, aset, pemegang, pinjaman, histori, dan metadata lampiran. |
+| Password/sesi | bcryptjs, JWT, cookie | Password disimpan sebagai hash. Sesi browser memakai cookie HTTP-only bertanda tangan dan berlaku 8 jam. Pada production cookie menggunakan atribut Secure karena HTTPS. |
+| Reverse proxy | Caddy | Menerima koneksi web pada port 80/443, mengelola HTTPS, lalu meneruskan permintaan ke aplikasi. |
+
+### Alur permintaan pengguna
+
+```text
+Browser
+  -> https://app.inventraapp.my.id
+  -> Caddy di VPS (HTTPS dan reverse proxy)
+  -> Next.js di Docker (127.0.0.1:3000)
+  -> API dan aturan akses
+  -> Prisma
+  -> PostgreSQL di jaringan Docker privat
+```
+
+Port `3000` hanya terikat ke localhost VPS, sedangkan database tidak dipublikasikan ke host. Pengguna internet seharusnya hanya mengakses domain melalui HTTPS.
+
+## 7. Docker, VPS, domain, GitHub: fungsinya apa?
+
+### Docker
+
+Docker membungkus aplikasi dan layanan pendukung di container agar dependency dan cara menjalankannya konsisten. Docker Compose mengatur:
+
+- Container aplikasi Next.js.
+- Container PostgreSQL.
+- Container migrasi database saat deployment.
+- Pemeriksaan kesehatan aplikasi/database.
+- Volume persisten untuk database dan file lampiran.
+
+Container dapat dimulai ulang tanpa menghapus data di volume. Namun volume bukan pengganti backup. Docker Desktop di laptop **tidak perlu terus menyala** untuk website production.
+
+### VPS
+
+VPS adalah server virtual yang selalu online. VPS Inventra memakai Ubuntu dan menjalankan Docker, database, aplikasi, serta Caddy. Laptop digunakan untuk mengubah kode dan mengelola deployment, bukan sebagai server website.
+
+Spesifikasi VPS yang sedang dipakai: 2 vCPU, sekitar 2 GiB RAM, dan disk sekitar 40 GB. Build aplikasi pernah berhasil di server ini, tetapi kapasitas RAM dan disk perlu dipantau saat jumlah pengguna, database, dan lampiran bertambah.
+
+### Domain dan DNS
+
+Domain adalah alamat yang mudah diingat, bukan tempat penyimpanan aplikasi. DNS mengarahkan `app.inventraapp.my.id` ke alamat jaringan VPS. Caddy kemudian melayani HTTPS untuk nama domain tersebut.
+
+### GitHub
+
+Repository GitHub private menyimpan source code dan riwayat versi. VPS menggunakan deploy key baca-saja untuk mengambil source. GitHub tidak menyimpan password database atau secret production.
+
+### Alur kerja dari perubahan sampai online
+
+```text
+Developer mengubah kode di laptop
+  -> menjalankan build dan tes yang relevan
+  -> commit dan push ke GitHub
+  -> masuk ke VPS melalui SSH
+  -> VPS mengambil perubahan (git pull)
+  -> Docker membangun dan menjalankan versi baru
+  -> verifikasi health check dan website
+```
+
+Setelah deployment berhasil, aplikasi tetap berjalan di VPS walaupun laptop dimatikan. Docker Desktop laptop hanya dibutuhkan untuk pengembangan lokal atau pengujian dengan database lokal.
+
+## 8. Deployment production saat ini
+
+Deployment menggunakan:
+
+- Website: <https://app.inventraapp.my.id>
+- VPS Ubuntu, Docker Engine, dan Docker Compose.
+- Caddy sebagai service systemd di host VPS.
+- Docker Compose production di `docker-compose.production.yml`.
+- PostgreSQL 16 dan dua volume bernama: `inventra_pgdata` dan `inventra_uploads`.
+- File secret lokal VPS: `deploy/production.env` (tidak masuk Git).
+
+Saat Compose dijalankan, service `migrate` menerapkan migration Prisma dan, hanya ketika variabel bootstrap diberikan, membuat Super Admin awal. Variabel `BOOTSTRAP_ADMIN_*` harus dihapus setelah akun awal berhasil dibuat.
+
+Untuk login pertama, gunakan email dan password Super Admin yang dipilih saat bootstrap. Kredensial production berbeda dari akun demo lokal. Jangan mencatat password di README atau mengirimkannya ke orang lain tanpa kanal aman.
+
+### Memperbarui deployment
+
+Setelah perubahan dikirim ke branch `master` GitHub, perintah berikut dijalankan di terminal VPS (bukan PowerShell lokal):
+
+```bash
+cd ~/inventra
+GIT_SSH_COMMAND="ssh -i $HOME/.ssh/inventra_github_readonly -o IdentitiesOnly=yes" git pull
+sudo docker compose --env-file deploy/production.env -f docker-compose.production.yml up -d --build
+```
+
+Periksa status container:
+
+```bash
+sudo docker compose --env-file deploy/production.env -f docker-compose.production.yml ps
+```
+
+Health check dari VPS:
+
+```bash
+curl --fail --show-error https://app.inventraapp.my.id/api/health
+```
+
+Respons sehat berisi status aplikasi `ok` dan database `connected`. Endpoint publik yang sama dapat dibuka di `/api/health`.
+
+## 9. Development lokal
+
+Prasyarat: Node.js 22, npm, dan Docker Desktop.
+
+Jalankan dari PowerShell di folder repository:
 
 ```powershell
 Copy-Item .env.example .env
@@ -15,129 +263,149 @@ npm run db:seed
 npm run dev
 ```
 
-Buka http://localhost:3000. Seed hanya untuk development dan tidak menghapus data lama. Akun demo awal:
+Lalu buka <http://localhost:3000>. `docker-compose.yml` lokal menyalakan PostgreSQL untuk development. Seed lokal menyediakan data contoh:
 
 - Super Admin: `admin@inventra.id`
 - Admin PT: `mja@inventra.id`
 - Password development default: `admin123`
 
-Set `DEMO_SEED_PASSWORD` sebelum menjalankan seed jika ingin password lokal berbeda. Jangan gunakan akun/password demo di lingkungan yang dapat diakses publik.
+`DEMO_SEED_PASSWORD` dapat diatur sebelum seed untuk memakai password lokal lain. **Jangan jalankan seed demo di production dan jangan gunakan kredensial demo production.**
 
-## Fungsi MVP yang tersedia
-
-- Login dan role Super Admin, Admin PT, Karyawan, dan Manajemen.
-- Pendaftaran mandiri akun Karyawan; akun baru menunggu persetujuan Admin PT sebelum login.
-- Scope data PT untuk Admin PT dan karyawan.
-- Daftar, pencarian, filter, tambah/edit aset, dan ekspor CSV.
-- Kode aset otomatis per PT dan kategori; serial number unik.
-- Penyerahan tetap, pelepasan aset, status servis/rusak/dihapus buku.
-- Pengajuan peminjaman, persetujuan/penolakan, tenggat, pengembalian, dan catatan append-only.
-- Pengelolaan perusahaan serta akun lewat API.
-- Lampiran aset privat (JPG, PNG, WebP, PDF; maksimal 5 MB) dengan unduhan terotorisasi.
-- Harga perolehan disembunyikan dari karyawan.
-- Health endpoint: `/api/health`.
-
-## Database dan migration
-
-File schema ada di `prisma/schema.prisma`. Migration development:
+Perintah kerja umum:
 
 ```powershell
-npx prisma migrate dev --name nama-perubahan
+npm run build
+npm run test:security
+npm run lint
 ```
 
-Terapkan migration yang sudah direview pada database deployment:
+Jika mengubah struktur database, buat migration development yang sesuai dan review file migration sebelum production menerapkannya. Jangan mengedit database production secara manual tanpa backup dan rencana pemulihan.
 
-```powershell
-$env:DATABASE_URL = "postgresql://..."
-npm run db:deploy
+## 10. Keamanan, data, dan backup
+
+- Password akun di-hash sebelum disimpan; password asli tidak disimpan di database.
+- Cookie sesi bersifat HTTP-only, dibatasi 8 jam, dan Secure pada production.
+- Backend membatasi akses berdasarkan role dan PT.
+- Lampiran tidak disajikan dari folder publik dan endpoint unduhan memerlukan otorisasi.
+- PostgreSQL hanya berada di jaringan Docker internal; jangan membuka port `5432`.
+- Jangan membuka port aplikasi `3000` langsung ke internet.
+- Firewall host dan firewall provider sebaiknya hanya mengizinkan SSH `22`, HTTP `80`, dan HTTPS `443`.
+- `AUTH_SECRET` dan `POSTGRES_PASSWORD` harus unik, acak, berbeda satu sama lain, serta tidak boleh berada di Git.
+- File `deploy/production.env` perlu memiliki izin terbatas dan tidak boleh dicetak ke log/chat.
+
+### Backup wajib
+
+Konfigurasi saat ini menggunakan volume persisten tetapi **belum memasang backup otomatis**. Administrator VPS perlu:
+
+1. Menjadwalkan backup PostgreSQL.
+2. Membackup volume file `inventra_uploads` juga, bukan hanya database.
+3. Menyimpan backup terenkripsi di lokasi terpisah dari VPS.
+4. Menetapkan berapa lama backup disimpan dan siapa yang dapat mengaksesnya.
+5. Menguji pemulihan (restore) secara berkala.
+6. Membuat backup sebelum migration penting.
+
+Tanpa backup file lampiran, metadata lampiran di database bisa tersisa sementara file aslinya hilang.
+
+## 11. Keterbatasan saat ini dan pekerjaan lanjutan
+
+Hal-hal ini perlu diketahui sebelum operasional penuh atau membagikan situs secara luas:
+
+1. **Form Tambah Aset belum memuat semua field.** Form web mengirim nama, perusahaan, kategori, serial number, lokasi, dan garansi. Tanggal perolehan, harga perolehan, serta catatan belum tersedia di form, walaupun backend memiliki sebagian field tersebut.
+2. **Belum ada UI edit detail aset.** Endpoint backend untuk mengubah detail aset ada, tetapi halaman belum memiliki form edit.
+3. **Tindakan serah/lepas aset dan ubah status tidak memiliki kontrol lengkap di UI.** Backend memiliki endpoint untuk tindakan ini, tetapi dashboard belum menyediakan alur administrasi lengkap.
+4. **Filter status belum mencakup semua status.** Status `Dihapus buku` belum tersedia sebagai pilihan filter di halaman.
+5. **Pengembalian pinjaman pada UI belum menyediakan semua kondisi.** Backend mendukung pengembalian tersedia, servis, atau rusak; kontrol UI saat ini hanya menawarkan tersedia atau servis.
+6. **Registrasi terbuka belum memiliki rate limiting atau verifikasi email.** Tambahkan perlindungan sebelum mempromosikan URL ke publik.
+7. **Belum ada lupa/reset password mandiri** dan belum ada pengiriman email/notifikasi operasional.
+8. **Backup belum otomatis** dan perlu disiapkan serta diuji.
+9. **Tinjau advisories dependency sebelum penggunaan publik luas.** Build-time/tooling dependency, khususnya rantai Prisma CLI, perlu diaudit dan diperbarui dengan pengujian.
+
+README ini mencatat kondisi yang ditemukan pada kode saat dibuat. Perbarui bagian ini setiap kali keterbatasan diperbaiki.
+
+## 12. Troubleshooting singkat
+
+### Tidak bisa login
+
+- Pastikan memakai akun production, bukan kredensial seed lokal.
+- Email dan password harus sama dengan yang dibuat untuk akun.
+- Akun hasil pendaftaran mandiri belum bisa login sebelum Admin PT/Super Admin menyetujuinya.
+- Tidak ada reset password otomatis; hubungi administrator yang mengelola VPS jika password hilang.
+
+### Website tidak terbuka
+
+- Pastikan DNS domain mengarah ke IP VPS yang benar.
+- Pastikan firewall provider dan UFW mengizinkan TCP `80` dan `443`.
+- Pastikan service Caddy aktif dan konfigurasi domain mengarah ke `127.0.0.1:3000`.
+- Jangan mencoba membuka port publik `:3000`; akses seharusnya melalui HTTPS domain.
+- DNS resolver dapat menyimpan jawaban lama untuk sementara setelah perubahan record.
+
+### API health gagal
+
+Di VPS, periksa container dan log:
+
+```bash
+sudo docker compose --env-file deploy/production.env -f docker-compose.production.yml ps
+sudo docker compose --env-file deploy/production.env -f docker-compose.production.yml logs --tail=100 app
+sudo docker compose --env-file deploy/production.env -f docker-compose.production.yml logs --tail=100 postgres
 ```
 
-`npm run db:seed` mengisi data demo untuk development, dilarang pada production.
+Jangan menyalin log atau output yang berisi secret ke chat publik. Jangan jalankan `docker compose down -v` sebagai langkah troubleshooting karena opsi `-v` menghapus volume data.
 
-## Lampiran dan penyimpanan persisten
+### Pengguna tidak dapat melihat data
 
-Lampiran disimpan di luar `public/` pada `ASSET_UPLOAD_DIR` (default `.data/uploads`) dan hanya dapat diunduh melalui endpoint terautentikasi. Gunakan disk persisten atau object storage privat untuk deployment. Jangan gunakan filesystem ephemeral serverless sebagai penyimpanan lampiran.
+- Periksa peran pengguna dan `companyId` yang terhubung ke akun.
+- Admin PT dan Karyawan hanya melihat data PT masing-masing.
+- Karyawan hanya melihat sebagian aset sesuai status dan kaitan aset dengannya.
+- Manajemen hanya memiliki akses baca.
+- Verifikasi bahwa akun aktif dan bukan pendaftar yang masih menunggu persetujuan.
 
-Jika sudah memiliki lampiran dari versi lama di `public/uploads`, jalankan `npm run db:migrate-legacy-attachments` sekali sebelum membuka deployment baru. Setelah berhasil, hapus salinan arsip direktori `public/uploads` jika masih ada.
+## 13. Endpoint API utama
 
-## Deploy ke Vercel + PostgreSQL terkelola
+Semua endpoint yang memuat data sensitif memerlukan autentikasi dan otorisasi sesuai role.
 
-Pilihan awal yang sederhana adalah Vercel untuk Next.js dan Neon (atau PostgreSQL terkelola lain) untuk database.
+- Autentikasi: `POST /api/auth/login`, `POST /api/auth/logout`, `GET /api/auth/me`.
+- Pendaftaran: `GET|POST /api/auth/register`.
+- PT: `GET|POST /api/companies` (pembuatan PT hanya Super Admin).
+- Pengguna: `GET|POST /api/users`, `PATCH /api/users/:id` (persetujuan Karyawan).
+- Aset: `GET|POST /api/assets`, `GET|PATCH /api/assets/:id`.
+- Tindakan aset: `POST /api/assets/:id/actions`.
+- Histori: `GET /api/assets/:id/history`.
+- Lampiran: `GET|POST /api/assets/:id/attachments`, `GET|DELETE /api/assets/:id/attachments/:attachmentId`.
+- Peminjaman: `GET|POST /api/borrowings`, `PATCH /api/borrowings/:id`.
+- Health: `GET /api/health`.
 
-1. Push repository ke GitHub dan import repository pada Vercel.
-2. Buat PostgreSQL production dan salin connection string TLS. Untuk migration gunakan URL direct database; untuk runtime gunakan pooled URL bila provider merekomendasikannya.
-3. Sebelum deploy pertama, dari komputer tepercaya jalankan `npm run db:deploy` dengan `DATABASE_URL` production. Jangan menjalankan demo seed.
-4. Atur Vercel environment variables untuk Production (dan Preview bila ada):
-   - `DATABASE_URL` — PostgreSQL dengan TLS.
-   - `AUTH_SECRET` — nilai acak minimal 32 karakter; buat dengan `node -e "console.log(require('crypto').randomBytes(48).toString('base64url'))"`.
-5. Deploy dari Vercel dan uji `/api/health`, login, serta akses role.
-6. Buat akun Super Admin production dengan migrasi bootstrap/skrip administratif aman sebelum membuka akses pengguna. Jangan memakai kredensial demo.
-7. Fitur lampiran memerlukan object storage privat yang kompatibel atau layanan persisten terpisah; filesystem fungsi Vercel tidak persisten dan tidak boleh dipakai untuk lampiran.
-8. Aktifkan backup database, batas koneksi, log/error monitoring, dan custom domain/HTTPS.
+Transisi penting aset dan peminjaman memakai transaksi database dan menulis histori. Endpoint bukan pengganti UI; akses langsung tetap harus mengikuti aturan otorisasi.
 
-Jangan masukkan kredensial production ke Git, chat, atau file `.env.example`. Gunakan pengaturan rahasia di provider dan rotasi rahasia jika pernah terekspos.
+## 14. Struktur repository
 
-## Deploy Docker ke VPS
+- `src/app/page.tsx` — halaman utama, dashboard, form, dan tampilan pengguna.
+- `src/app/api/` — handler API backend.
+- `src/lib/auth.ts` — pembuatan dan pemeriksaan sesi.
+- `src/lib/prisma.ts` — koneksi Prisma.
+- `src/lib/asset-attachments.ts` — akses, validasi, dan lokasi penyimpanan lampiran.
+- `prisma/schema.prisma` — model database.
+- `prisma/migrations/` — migration database.
+- `prisma/seed.ts` — data contoh untuk development.
+- `scripts/create-admin.ts` — mekanisme bootstrap Super Admin.
+- `docker-compose.yml` — service database lokal.
+- `docker-compose.production.yml` — stack VPS production.
+- `Dockerfile` — image migrasi/build dan image aplikasi runtime.
+- `deploy/production.env.example` — template environment tanpa secret.
+- `tests/security-api.test.ts` — tes akses role, tenant, autentikasi, dan lampiran.
 
-Compose production menjalankan PostgreSQL privat, migrasi Prisma, dan aplikasi. Database serta lampiran memakai volume persisten; port aplikasi hanya terikat ke `127.0.0.1:3000`, jadi pasang reverse proxy TLS di depan. Untuk satu aplikasi internal, mulai dengan VPS Ubuntu LTS 2 vCPU/4 GB RAM dan disk yang cukup untuk database, lampiran, serta backup.
+## 15. Daftar istilah
 
-1. Siapkan VPS, pasang Docker Engine dan Compose plugin. Firewall hanya membuka SSH, HTTP (80), dan HTTPS (443); jangan membuka port PostgreSQL (5432) atau aplikasi (3000) ke internet.
-2. Clone repository ke VPS. Jangan kirim file `.env` atau secret ke Git.
-3. Buat environment production:
-
-   ```bash
-   cp deploy/production.env.example deploy/production.env
-   node -e "console.log(require('crypto').randomBytes(48).toString('base64url'))"
-   ```
-
-   Jalankan perintah generator dua kali: satu hasil untuk `POSTGRES_PASSWORD`, satu hasil berbeda untuk `AUTH_SECRET`. Ganti juga `BOOTSTRAP_ADMIN_NAME`, `BOOTSTRAP_ADMIN_EMAIL`, dan `BOOTSTRAP_ADMIN_PASSWORD` dengan nilai unik; password admin minimal 16 karakter. `POSTGRES_PASSWORD` dibuat base64url agar aman dimasukkan ke connection URL.
-4. Validasi konfigurasi tanpa mencetak secret ke chat:
-
-   ```bash
-   docker compose --env-file deploy/production.env -f docker-compose.production.yml config --quiet
-   ```
-
-5. Deploy pertama:
-
-   ```bash
-   docker compose --env-file deploy/production.env -f docker-compose.production.yml up -d --build
-   docker compose --env-file deploy/production.env -f docker-compose.production.yml ps
-   ```
-
-   Service `migrate` menerapkan migration lalu membuat Super Admin awal satu kali. Setelah container app sehat dan bootstrap berhasil, hapus tiga variabel `BOOTSTRAP_ADMIN_*` dari `deploy/production.env`, lalu simpan file itu dengan izin baca terbatas.
-6. Pasang domain yang Anda miliki pada IP VPS, lalu atur Caddy atau reverse proxy lain untuk meneruskan HTTPS ke `127.0.0.1:3000`. Contoh Caddyfile:
-
-   ```text
-   inventaris.domain-anda.com {
-       reverse_proxy 127.0.0.1:3000
-   }
-   ```
-
-   HTTPS/domain diperlukan karena cookie login production bersifat `Secure`. Jangan membuka login melalui HTTP biasa.
-7. Verifikasi `/api/health`, login Super Admin, buat Admin PT, uji pendaftaran karyawan dan persetujuan, lalu uji akses PT. Aktifkan backup terjadwal untuk PostgreSQL **dan** volume `inventra_uploads`; lakukan uji restore sebelum mengundang pengguna.
-
-Untuk update aplikasi setelahnya, push perubahan ke repository, pull di VPS, lalu jalankan kembali perintah `up -d --build`. Jangan jalankan seed demo di production. Simpan backup sebelum migration penting dan awasi log container.
-
-Jika belum memiliki VPS atau domain, deploy publik belum dapat dilakukan dengan aman. Siapkan keduanya terlebih dahulu; jangan membagikan SSH key, password, atau nilai secret di chat. Pendaftaran terbuka juga perlu rate limiting dan verifikasi email sebelum diumumkan ke publik.
-
-## API utama
-
-- `POST /api/auth/login`, `POST /api/auth/logout`, `GET /api/auth/me`
-- `GET|POST /api/auth/register`, `PATCH /api/users/:id` (persetujuan akun Karyawan oleh Admin PT/Super Admin)
-- `GET|POST /api/assets`, `GET|PATCH /api/assets/:id`
-- `GET|POST /api/assets/:id/attachments`, `GET|DELETE /api/assets/:id/attachments/:attachmentId`
-- `POST /api/assets/:id/actions`, `GET /api/assets/:id/history`
-- `GET|POST /api/borrowings`, `PATCH /api/borrowings/:id`
-- `GET|POST /api/companies`
-- `GET|POST /api/users`
-
-Permintaan perubahan status aset dan peminjaman menggunakan transaction dan menulis riwayat. Riwayat tidak dapat diubah lewat API aplikasi.
-
-## Sebelum membuka akses publik
-
-- Buat akun Super Admin awal dengan mekanisme bootstrap yang terkontrol dan segera hapus/nonaktifkan mekanisme tersebut.
-- Tambahkan rate limiting login, pemulihan password, verifikasi identitas, dan kebijakan sesi.
-- Registrasi terbuka membuat akun Karyawan pending; aktifkan rate limiting dan pertimbangkan verifikasi email sebelum deployment publik.
-- Tetapkan keputusan final tentang peminjaman lintas PT, limit durasi, dan alur persetujuan atasan.
-- Jalankan uji akses role dan tenant pada environment staging.
-- Tinjau dependency audit dan kebijakan backup/restore.
+- **Aset:** barang yang dicatat dan dimiliki suatu PT.
+- **PT/tenant:** organisasi pemilik data aset; Admin PT dan Karyawan dibatasi ke PT terkait.
+- **Frontend:** halaman dan interaksi yang berjalan di browser.
+- **Backend/API:** kode server yang memvalidasi permintaan dan menjalankan aturan bisnis.
+- **Database:** penyimpanan terstruktur untuk akun dan data aplikasi.
+- **Prisma/ORM:** alat untuk berinteraksi dengan database melalui kode bertipe dan migration.
+- **Container:** proses aplikasi/database yang dijalankan dan diisolasi oleh Docker.
+- **Volume Docker:** penyimpanan persisten yang tetap ada ketika container diganti.
+- **VPS:** server virtual yang terus online.
+- **Domain/DNS:** nama website dan catatan yang mengarahkannya ke server.
+- **Reverse proxy:** service di depan aplikasi yang menerima trafik web dan meneruskannya ke aplikasi.
+- **HTTPS/TLS:** koneksi web terenkripsi yang melindungi lalu lintas antara browser dan server.
+- **Migration:** perubahan terkontrol pada struktur database yang disimpan sebagai versi.
+- **Rate limiting:** pembatasan jumlah permintaan dalam jangka waktu tertentu untuk mengurangi spam/penyalahgunaan.
