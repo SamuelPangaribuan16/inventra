@@ -5,4 +5,5 @@ npm-debug.log*
 .env
 .env.*
 !.env.example
+/deploy/production.env
 README.md
