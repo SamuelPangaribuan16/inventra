@@ -1,0 +1,50 @@
+services:
+  migrate:
+    build:
+      context: .
+      target: builder
+    restart: "no"
+    env_file:
+      - /etc/dokploy/inventra-runtime.env
+    command: ["npm", "run", "db:deploy"]
+    networks:
+      - dokploy-network
+
+  app:
+    build:
+      context: .
+      target: runner
+    restart: unless-stopped
+    env_file:
+      - /etc/dokploy/inventra-runtime.env
+    environment:
+      NODE_ENV: production
+      ASSET_UPLOAD_DIR: /app/data/uploads
+    expose:
+      - "3000"
+    volumes:
+      - inventra_uploads:/app/data/uploads
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    networks:
+      - dokploy-network
+
+volumes:
+  inventra_uploads:
+    external: true
+    name: inventra_inventra_uploads
+
+networks:
+  dokploy-network:
+    external: true
