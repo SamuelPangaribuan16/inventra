@@ -151,63 +151,61 @@ Frontend dan backend berada dalam **satu aplikasi Next.js**, bukan dua server te
 | ORM/database client | Prisma | Penghubung bertipe antara kode backend dan database; schema serta migration ada di folder `prisma/`. |
 | Database | PostgreSQL 16 | Penyimpanan akun, PT, aset, pemegang, pinjaman, histori, dan metadata lampiran. |
 | Password/sesi | bcryptjs, JWT, cookie | Password disimpan sebagai hash. Sesi browser memakai cookie HTTP-only bertanda tangan dan berlaku 8 jam. Pada production cookie menggunakan atribut Secure karena HTTPS. |
-| Reverse proxy | Caddy | Menerima koneksi web pada port 80/443, mengelola HTTPS, lalu meneruskan permintaan ke aplikasi. |
+| Reverse proxy | Traefik yang dikelola Dokploy | Menerima koneksi web pada port 80/443, mengelola HTTPS, lalu meneruskan permintaan ke aplikasi. |
 
 ### Alur permintaan pengguna
 
 ```text
 Browser
   -> https://app.inventraapp.my.id
-  -> Caddy di VPS (HTTPS dan reverse proxy)
-  -> Next.js di Docker (127.0.0.1:3000)
+  -> Traefik di Dokploy (HTTPS dan reverse proxy)
+  -> Next.js di jaringan Docker Dokploy (port 3000)
   -> API dan aturan akses
   -> Prisma
   -> PostgreSQL di jaringan Docker privat
 ```
 
-Port `3000` hanya terikat ke localhost VPS, sedangkan database tidak dipublikasikan ke host. Pengguna internet seharusnya hanya mengakses domain melalui HTTPS.
+Port aplikasi `3000` tidak dipublikasikan ke host; database juga tidak dipublikasikan. Dashboard Dokploy memiliki akses langsung melalui port host `3000` selain domain HTTPS, sehingga akses port tersebut masih perlu dibatasi. Pengguna Inventra seharusnya hanya mengakses aplikasi melalui HTTPS.
 
 ## 7. Docker, VPS, domain, GitHub: fungsinya apa?
 
 ### Docker
 
-Docker membungkus aplikasi dan layanan pendukung di container agar dependency dan cara menjalankannya konsisten. Docker Compose mengatur:
+Docker membungkus aplikasi dan layanan pendukung di container agar dependency dan cara menjalankannya konsisten. Docker Compose production mengatur:
 
-- Container aplikasi Next.js.
-- Container PostgreSQL.
-- Container migrasi database saat deployment.
-- Pemeriksaan kesehatan aplikasi/database.
-- Volume persisten untuk database dan file lampiran.
+- Container aplikasi Next.js dan migrasi database saat deployment dari Dokploy.
+- Koneksi aplikasi ke PostgreSQL yang dikelola terpisah di VPS.
+- Pemeriksaan kesehatan aplikasi dan volume upload persisten.
 
 Container dapat dimulai ulang tanpa menghapus data di volume. Namun volume bukan pengganti backup. Docker Desktop di laptop **tidak perlu terus menyala** untuk website production.
 
 ### VPS
 
-VPS adalah server virtual yang selalu online. VPS Inventra memakai Ubuntu dan menjalankan Docker, database, aplikasi, serta Caddy. Laptop digunakan untuk mengubah kode dan mengelola deployment, bukan sebagai server website.
+VPS adalah server virtual yang selalu online. VPS Inventra memakai Ubuntu dan menjalankan Docker, PostgreSQL, Dokploy, Traefik, serta aplikasi. Laptop digunakan untuk mengubah kode; deployment production dibangun dan dikelola melalui Dokploy.
 
 Spesifikasi VPS yang sedang dipakai: 2 vCPU, sekitar 2 GiB RAM, dan disk sekitar 40 GB. Build aplikasi pernah berhasil di server ini, tetapi kapasitas RAM dan disk perlu dipantau saat jumlah pengguna, database, dan lampiran bertambah.
 
 ### Domain dan DNS
 
-Domain adalah alamat yang mudah diingat, bukan tempat penyimpanan aplikasi. DNS mengarahkan `app.inventraapp.my.id` ke alamat jaringan VPS. Caddy kemudian melayani HTTPS untuk nama domain tersebut.
+Domain adalah alamat yang mudah diingat, bukan tempat penyimpanan aplikasi. DNS mengarahkan `app.inventraapp.my.id` dan `deploy.inventraapp.my.id` ke VPS. Traefik melayani HTTPS untuk aplikasi dan dashboard Dokploy.
 
 ### GitHub
 
-Repository GitHub private menyimpan source code dan riwayat versi. VPS menggunakan deploy key baca-saja untuk mengambil source. GitHub tidak menyimpan password database atau secret production.
+Repository GitHub menyimpan source code dan riwayat versi. GitHub App Dokploy diberi akses hanya ke repository Inventra. Secret production tetap berada di VPS dan tidak disimpan di GitHub.
 
 ### Alur kerja dari perubahan sampai online
 
 ```text
 Developer mengubah kode di laptop
   -> menjalankan build dan tes yang relevan
-  -> commit dan push ke GitHub
-  -> masuk ke VPS melalui SSH
-  -> VPS mengambil perubahan (git pull)
-  -> Docker membangun dan menjalankan versi baru
+  -> commit dan push ke branch master GitHub
+  -> GitHub memberi tahu Dokploy melalui webhook
+  -> Dokploy mengambil source dan membangun Compose
+  -> migrasi dijalankan lalu aplikasi diperbarui
   -> verifikasi health check dan website
 ```
 
-Ringkasnya, aplikasi dikembangkan dengan Next.js/React di laptop; backend memvalidasi permintaan dan PostgreSQL menyimpan data. Setelah perubahan diuji lalu di-push ke GitHub, VPS mengambil kode terbaru dan Docker Compose membangun aplikasi serta menjalankan migration database. Caddy mengarahkan domain ke aplikasi dan melayani HTTPS. Terakhir, health check memastikan aplikasi dan database tersambung.
+Ringkasnya, aplikasi dikembangkan dengan Next.js/React di laptop; backend memvalidasi permintaan dan PostgreSQL menyimpan data. Push ke branch `master` memicu Dokploy untuk mengambil source, membangun aplikasi, menjalankan migrasi, dan memperbarui service. Traefik mengarahkan domain ke aplikasi dan melayani HTTPS. Health check memastikan aplikasi dan database tersambung.
 
 Setelah deployment berhasil, aplikasi tetap berjalan di VPS walaupun laptop dimatikan. Docker Desktop laptop hanya dibutuhkan untuk pengembangan lokal atau pengujian dengan database lokal.
 
@@ -216,37 +214,28 @@ Setelah deployment berhasil, aplikasi tetap berjalan di VPS walaupun laptop dima
 Deployment menggunakan:
 
 - Website: <https://app.inventraapp.my.id>
-- VPS Ubuntu, Docker Engine, dan Docker Compose.
-- Caddy sebagai service systemd di host VPS.
-- Docker Compose production di `docker-compose.production.yml`.
-- PostgreSQL 16 dan dua volume bernama: `inventra_pgdata` dan `inventra_uploads`.
-- File secret lokal VPS: `deploy/production.env` (tidak masuk Git).
+- Dashboard Dokploy: <https://deploy.inventraapp.my.id>
+- VPS Ubuntu, Docker Engine, Dokploy, dan Traefik.
+- Compose GitHub: `docker-compose.dokploy.yml`, branch `master`, trigger `On Push`.
+- PostgreSQL 16 tetap dikelola terpisah; Compose aplikasi memakai volume upload eksternal `inventra_inventra_uploads`.
+- File runtime secret VPS: `/etc/dokploy/inventra-runtime.env` (root-only, tidak masuk Git).
 
-Saat Compose dijalankan, service `migrate` menerapkan migration Prisma dan, hanya ketika variabel bootstrap diberikan, membuat Super Admin awal. Variabel `BOOTSTRAP_ADMIN_*` harus dihapus setelah akun awal berhasil dibuat.
+Saat deployment berjalan, service `migrate` menerapkan migration Prisma sebelum aplikasi diperbarui. Database dan volume upload yang sudah ada tetap digunakan.
 
 Untuk login pertama, gunakan email dan password Super Admin yang dipilih saat bootstrap. Kredensial production berbeda dari akun demo lokal. Jangan mencatat password di README atau mengirimkannya ke orang lain tanpa kanal aman.
 
 ### Memperbarui deployment
 
-Setelah perubahan dikirim ke branch `master` GitHub, perintah berikut dijalankan di terminal VPS (bukan PowerShell lokal):
+Setelah perubahan diuji dan dikirim ke branch `master`, GitHub App memicu deployment otomatis di Dokploy. Pantau status dan log pada service Inventra di dashboard Dokploy. Jika perlu, deployment juga dapat dijalankan manual dari dashboard tersebut.
 
-```bash
-cd ~/inventra
-GIT_SSH_COMMAND="ssh -i $HOME/.ssh/inventra_github_readonly -o IdentitiesOnly=yes" git pull
-sudo docker compose --env-file deploy/production.env -f docker-compose.production.yml up -d --build
-```
-
-Periksa status container:
-
-```bash
-sudo docker compose --env-file deploy/production.env -f docker-compose.production.yml ps
-```
-
-Health check dari VPS:
+Health check dari browser atau terminal:
 
 ```bash
 curl --fail --show-error https://app.inventraapp.my.id/api/health
 ```
+
+Untuk detail deployment dan log, buka service Inventra di dashboard Dokploy.
+
 
 Respons sehat berisi status aplikasi `ok` dan database `connected`. Endpoint publik yang sama dapat dibuka di `/api/health`.
 
@@ -449,21 +438,13 @@ df -h /
 
 Perhatikan load CPU, RAM yang tersedia, dan ruang disk yang tersisa. Database, image Docker, serta lampiran menggunakan ruang di disk VPS. Spesifikasi VPS yang sedang dipakai sekitar 2 vCPU, 2 GiB RAM, dan 40 GB disk; jika ruang atau RAM terus menipis, kurangi beban atau rencanakan upgrade.
 
-Status Caddy:
+Container aplikasi dan database:
 
 ```bash
-sudo systemctl status caddy --no-pager
+sudo docker ps
 ```
 
-Jika aplikasi bermasalah, periksa log terbaru saja:
-
-```bash
-sudo docker compose --env-file deploy/production.env -f docker-compose.production.yml logs --tail=100 app
-```
-
-```bash
-sudo docker compose --env-file deploy/production.env -f docker-compose.production.yml logs --tail=100 postgres
-```
+Jika aplikasi bermasalah, periksa tab **Logs** pada service Inventra di Dokploy.
 
 Jangan membagikan log mentah ke publik; log dapat berisi email pengguna, data operasional, atau informasi sensitif.
 
@@ -514,8 +495,8 @@ README ini mencatat kondisi yang ditemukan pada kode saat dibuat. Perbarui bagia
 
 - Pastikan DNS domain mengarah ke IP VPS yang benar.
 - Pastikan firewall provider dan UFW mengizinkan TCP `80` dan `443`.
-- Pastikan service Caddy aktif dan konfigurasi domain mengarah ke `127.0.0.1:3000`.
-- Jangan mencoba membuka port publik `:3000`; akses seharusnya melalui HTTPS domain.
+- Pastikan Traefik dan service Dokploy aktif; cek tab **Logs** pada service jika perlu.
+- Aplikasi Inventra diakses melalui `https://app.inventraapp.my.id`. Dashboard Dokploy tersedia melalui `https://deploy.inventraapp.my.id`.
 - DNS resolver dapat menyimpan jawaban lama untuk sementara setelah perubahan record.
 
 ### API health gagal
