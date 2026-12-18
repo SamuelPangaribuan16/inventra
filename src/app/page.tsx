@@ -86,15 +86,6 @@ type AssetAttachment = {
   downloadUrl: string;
 };
 
-const initialAssets: Asset[] = [
-  { id: 1, code: "MJA-LPT-004", name: "Laptop Staf Admin", category: "Laptop", company: "PT Maju Jaya Abadi", holder: "Andi Pratama", location: "Jakarta - Lantai 2", status: "Dipakai", serial: "SN-DLX-552190", warranty: "2027-05-18" },
-  { id: 2, code: "MJA-MON-011", name: "Monitor Dell 24\"", category: "Monitor", company: "PT Maju Jaya Abadi", holder: "-", location: "Gudang IT", status: "Tersedia", serial: "SN-MON-818204", warranty: "2026-12-20" },
-  { id: 3, code: "BSL-LPT-002", name: "Laptop Keuangan", category: "Laptop", company: "PT Berkah Sinar Lestari", holder: "Dewi Kusuma", location: "Surabaya - Ruang Keuangan", status: "Dipakai", serial: "SN-LEN-339102", warranty: "2027-02-10" },
-  { id: 4, code: "BSL-PRN-002", name: "Printer Epson L3210", category: "Printer", company: "PT Berkah Sinar Lestari", holder: "-", location: "Surabaya - Gudang", status: "Servis", serial: "SN-EPS-440281", warranty: "2026-12-02" },
-  { id: 5, code: "KSM-NTW-006", name: "Switch Aruba 48 Port", category: "Jaringan", company: "PT Karya Sejahtera Mandiri", holder: "-", location: "Bandung - Server Room", status: "Rusak", serial: "SN-ARU-730112", warranty: "2026-11-28" },
-  { id: 6, code: "KSM-PCD-003", name: "PC Rakitan Admin", category: "PC Desktop", company: "PT Karya Sejahtera Mandiri", holder: "Rina Saputri", location: "Bandung - Lantai 1", status: "Dipakai", serial: "SN-PC-921008", warranty: "2027-08-11" },
-];
-
 const statusColor: Record<Status, string> = {
   Tersedia: "green",
   Dipakai: "blue",
@@ -123,7 +114,7 @@ const historyActionLabels: Record<string, string> = {
 };
 
 export default function Home() {
-  const [assets, setAssets] = useState(initialAssets);
+  const [assets, setAssets] = useState<Asset[]>([]);
   const [sessionUser, setSessionUser] = useState<{ name: string; role: string } | null>(null);
   const [logoutError, setLogoutError] = useState("");
   const [loggingOut, setLoggingOut] = useState(false);
