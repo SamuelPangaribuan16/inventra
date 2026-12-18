@@ -3,6 +3,7 @@ import { Prisma } from "@prisma/client";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
+import { blockedFor, getClientIp, LIMITS, recordHit, tooManyRequests } from "@/lib/rate-limit";
 
 const registrationSchema = z.object({
   name: z.string().trim().min(2).max(120),
@@ -25,6 +26,12 @@ export async function GET() {
 }
 
 export async function POST(request: Request) {
+  // Setiap percobaan dihitung (berhasil atau tidak) agar pendaftaran massal dari satu IP terbatas.
+  const ipKey = `register:ip:${getClientIp(request)}`;
+  const blocked = blockedFor(ipKey, LIMITS.register.max);
+  if (blocked) return tooManyRequests(blocked);
+  recordHit(ipKey, LIMITS.register.windowMs);
+
   const parsed = registrationSchema.safeParse(await request.json().catch(() => null));
   if (!parsed.success) {
     return NextResponse.json({ message: "Data pendaftaran tidak valid.", errors: parsed.error.flatten() }, { status: 400 });

@@ -15,7 +15,10 @@
     "db:studio": "prisma studio",
     "db:create-admin": "tsx scripts/create-admin.ts",
     "db:migrate-legacy-attachments": "tsx scripts/migrate-legacy-attachments.ts",
-    "test:security": "tsx --test tests/security-api.test.ts"
+    "test:security": "tsx --test tests/security-api.test.ts",
+    "test:unit": "tsx --test tests/rate-limit.test.ts",
+    "test:features": "tsx --test tests/features-api.test.ts",
+    "test": "tsx --test tests/*.test.ts"
   },
   "dependencies": {
     "@prisma/client": "^6.19.3",

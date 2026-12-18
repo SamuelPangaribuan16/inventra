@@ -1,18 +1,33 @@
 import bcrypt from "bcryptjs";
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { createSessionToken } from "@/lib/auth";
+import { createSessionToken, DUMMY_PASSWORD_HASH, setSessionCookie } from "@/lib/auth";
+import { blockedFor, getClientIp, LIMITS, recordHit, resetKey, tooManyRequests } from "@/lib/rate-limit";
 
 export async function POST(request: Request) {
-  const body = await request.json().catch(() => null) as { email?: string; password?: string } | null;
-  if (!body?.email || !body.password) {
+  const body = await request.json().catch(() => null) as { email?: unknown; password?: unknown } | null;
+  if (typeof body?.email !== "string" || typeof body.password !== "string" || !body.email || !body.password) {
     return NextResponse.json({ message: "Email dan password wajib diisi." }, { status: 400 });
   }
-
-  const user = await prisma.user.findUnique({ where: { email: body.email.toLowerCase().trim() } });
-  if (!user || !(await bcrypt.compare(body.password, user.passwordHash))) {
+  if (body.email.length > 254 || body.password.length > 128) {
     return NextResponse.json({ message: "Email atau password salah." }, { status: 401 });
   }
+
+  const email = body.email.toLowerCase().trim();
+  const emailKey = `login:email:${email}`;
+  const ipKey = `login:ip:${getClientIp(request)}`;
+  const blocked = blockedFor(emailKey, LIMITS.loginEmail.max) ?? blockedFor(ipKey, LIMITS.loginIp.max);
+  if (blocked) return tooManyRequests(blocked);
+
+  const user = await prisma.user.findUnique({ where: { email } });
+  // Selalu jalankan bcrypt agar waktu respons tidak membocorkan apakah email terdaftar.
+  const passwordOk = await bcrypt.compare(body.password, user?.passwordHash ?? DUMMY_PASSWORD_HASH);
+  if (!user || !passwordOk) {
+    recordHit(emailKey, LIMITS.loginEmail.windowMs);
+    recordHit(ipKey, LIMITS.loginIp.windowMs);
+    return NextResponse.json({ message: "Email atau password salah." }, { status: 401 });
+  }
+  resetKey(emailKey);
   if (!user.active) {
     return NextResponse.json({ message: "Akun menunggu persetujuan Admin PT." }, { status: 403 });
   }
@@ -23,17 +38,11 @@ export async function POST(request: Request) {
     email: user.email,
     role: user.role,
     companyId: user.companyId,
-  });
+  }, user.passwordHash);
 
   const response = NextResponse.json({
     user: { id: user.id, name: user.name, email: user.email, role: user.role, companyId: user.companyId },
   });
-  response.cookies.set("inventra_session", token, {
-    httpOnly: true,
-    secure: process.env.NODE_ENV === "production",
-    sameSite: "lax",
-    path: "/",
-    maxAge: 60 * 60 * 8,
-  });
+  setSessionCookie(response, token);
   return response;
 }

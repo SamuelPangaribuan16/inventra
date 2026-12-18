@@ -475,12 +475,18 @@ Hal-hal ini perlu diketahui sebelum operasional penuh atau membagikan situs seca
 3. ~~Serah/lepas aset dan ubah status belum ada di UI~~ — **selesai**: panel *Tindakan aset* (serahkan, lepas, servis, rusak, tandai tersedia, hapus buku).
 4. ~~Filter status belum mencakup semua status~~ — **selesai**.
 5. ~~Pengembalian pinjaman belum menyediakan semua kondisi~~ — **selesai**: tersedia, servis, atau rusak.
-6. **Registrasi terbuka belum memiliki rate limiting atau verifikasi email.** Tambahkan perlindungan sebelum mempromosikan URL ke publik.
-7. **Belum ada lupa/reset password mandiri** dan belum ada pengiriman email/notifikasi operasional.
+6. ~~Registrasi terbuka belum memiliki rate limiting~~ — **sebagian selesai**: login dibatasi 5 kegagalan per email dan 20 per IP per 15 menit, pendaftaran 5 percobaan per IP per jam, ganti password 5 kegagalan per 15 menit (respons 429). Pembatas berada di memori satu proses (reset saat restart, tidak dibagi antar-instance). Alamat IP diambil dari entri terkanan `X-Forwarded-For` (asumsi satu proxy tepercaya, mis. Traefik). **Verifikasi email belum ada.**
+7. ~~Belum ada reset password~~ — **sebagian selesai**: pengguna dapat mengganti password sendiri (menu *Ganti password*) dan Admin dapat mereset password pengguna (Admin PT hanya karyawan PT-nya). Lupa password mandiri lewat email **belum ada** (butuh layanan email). Notifikasi email juga belum ada.
 8. **Backup belum otomatis** dan perlu disiapkan serta diuji.
 9. **Tinjau advisories dependency sebelum penggunaan publik luas.** Build-time/tooling dependency, khususnya rantai Prisma CLI, perlu diaudit dan diperbarui dengan pengujian.
 
 README ini mencatat kondisi yang ditemukan pada kode saat dibuat. Perbarui bagian ini setiap kali keterbatasan diperbaiki.
+
+### Keamanan akun (branch `feature/security-hardening`)
+
+- **Sesi terikat ke password dan status akun.** Token sesi memuat sidik jari hash password dan setiap permintaan memeriksa database: akun harus ada dan aktif, dan password belum berubah. Akibatnya mengganti/mereset password, atau menonaktifkan akun, langsung mengakhiri sesi lama. Peran dan PT juga selalu dibaca dari database, jadi perubahan hak akses langsung berlaku. **Setelah rilis ini, semua pengguna perlu login ulang satu kali** (token lama tidak memuat sidik jari).
+- Waktu respons login sama untuk email terdaftar maupun tidak (bcrypt selalu dijalankan).
+- Tes: `npm run test` (semua), `npm run test:unit` (pembatas), `npm run test:features` (API fitur + keamanan). Tes API membuat dan menghapus data ujinya sendiri; atur `TEST_BASE_URL`, `TEST_ADMIN_EMAIL`, `TEST_ADMIN_PASSWORD` bila perlu. `test:security` (lama) membutuhkan akun demo hasil seed.
 
 ### Fitur tambahan (branch `feature/inventory-enhancements`)
 

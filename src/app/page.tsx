@@ -12,6 +12,7 @@ import {
   ChevronDown,
   CircleHelp,
   LayoutDashboard,
+  KeyRound,
   Laptop,
   LogOut,
   Menu,
@@ -150,7 +151,7 @@ function applyTheme(next: "light" | "dark") {
 
 export default function Home() {
   const [assets, setAssets] = useState<Asset[]>([]);
-  const [sessionUser, setSessionUser] = useState<{ name: string; role: string } | null>(null);
+  const [sessionUser, setSessionUser] = useState<{ id?: string; name: string; role: string } | null>(null);
   const [logoutError, setLogoutError] = useState("");
   const [loggingOut, setLoggingOut] = useState(false);
   const [activeView, setActiveView] = useState<"dashboard" | "borrowings" | "companies" | "users">("dashboard");
@@ -202,6 +203,13 @@ export default function Home() {
   const [importErrors, setImportErrors] = useState<{ row: number; message: string }[]>([]);
   const [importing, setImporting] = useState(false);
   const [bellOpen, setBellOpen] = useState(false);
+  const [passwordModal, setPasswordModal] = useState(false);
+  const [passwordError, setPasswordError] = useState("");
+  const [passwordSaving, setPasswordSaving] = useState(false);
+  const [resetTarget, setResetTarget] = useState<ManagedUser | null>(null);
+  const [resetError, setResetError] = useState("");
+  const [resetSaving, setResetSaving] = useState(false);
+  const [notice, setNotice] = useState("");
   const theme = useSyncExternalStore(subscribeTheme, readTheme, () => "light" as const);
   const pendingAssetRef = useRef<string | null>(null);
 
@@ -237,8 +245,17 @@ export default function Home() {
       .catch(() => setLoginModal(true));
   }, []);
 
+  function handleSessionExpired() {
+    setSessionUser(null);
+    setSelected(null);
+    setLoginError("Sesi berakhir. Silakan masuk kembali.");
+    setAuthMode("login");
+    setLoginModal(true);
+  }
+
   async function loadAssets() {
     const response = await fetch("/api/assets");
+    if (response.status === 401) { handleSessionExpired(); return; }
     if (!response.ok) return;
     const data = await response.json();
     const statusMap: Record<string, Status> = {
@@ -335,6 +352,7 @@ export default function Home() {
   async function loadAssetHistory(assetId: string) {
     setHistoryLoading(true);
     const response = await fetch(`/api/assets/${assetId}/history`);
+    if (response.status === 401) { handleSessionExpired(); setHistoryLoading(false); return; }
     if (response.ok) {
       const data = await response.json();
       setSelectedHistory(data.history);
@@ -725,6 +743,67 @@ export default function Home() {
     }
   }
 
+  async function changePassword(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setPasswordError("");
+    setPasswordSaving(true);
+    const form = new FormData(event.currentTarget);
+    try {
+      const response = await fetch("/api/auth/password", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          currentPassword: form.get("currentPassword"),
+          newPassword: form.get("newPassword"),
+          confirmPassword: form.get("confirmPassword"),
+        }),
+      });
+      const data = await response.json().catch(() => null);
+      if (!response.ok) {
+        setPasswordError(data?.message || "Password gagal diganti.");
+        return;
+      }
+      setPasswordModal(false);
+      setNotice(data?.message || "Password berhasil diganti.");
+    } catch {
+      setPasswordError("Tidak dapat menghubungi server. Coba lagi.");
+    } finally {
+      setPasswordSaving(false);
+    }
+  }
+
+  async function resetUserPassword(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!resetTarget) return;
+    setResetError("");
+    setResetSaving(true);
+    const form = new FormData(event.currentTarget);
+    try {
+      const response = await fetch(`/api/users/${resetTarget.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "RESET_PASSWORD", newPassword: form.get("newPassword") }),
+      });
+      const data = await response.json().catch(() => null);
+      if (!response.ok) {
+        setResetError(data?.message || "Password gagal direset.");
+        return;
+      }
+      setNotice(`Password ${resetTarget.name} direset. Sampaikan password baru lewat kanal yang aman.`);
+      setResetTarget(null);
+    } catch {
+      setResetError("Tidak dapat menghubungi server. Coba lagi.");
+    } finally {
+      setResetSaving(false);
+    }
+  }
+
+  function canResetPassword(target: ManagedUser) {
+    if (!sessionUser || target.id === sessionUser.id) return false;
+    if (sessionUser.role === "SUPER_ADMIN") return true;
+    return sessionUser.role === "ADMIN_PT" && target.role === "EMPLOYEE";
+  }
+
   function exportCsv() {
     const header = ["Kode aset", "Nama", "Kategori", "PT", "Pemegang", "Lokasi", "Status", "Serial number", "Tanggal perolehan", "Garansi sampai", ...(canSeePrice ? ["Harga perolehan"] : []), "Catatan"];
     const rows = filtered.map((asset) => [
@@ -845,6 +924,11 @@ export default function Home() {
               <ChevronDown size={16} />
             </div>
             {sessionUser && (
+              <button className="logout-button" onClick={() => { setPasswordError(""); setPasswordModal(true); }}>
+                <KeyRound size={15} />Ganti password
+              </button>
+            )}
+            {sessionUser && (
               <button className="logout-button" onClick={logout} disabled={loggingOut}>
                 <LogOut size={15} />{loggingOut ? "Keluar..." : "Keluar"}
               </button>
@@ -852,6 +936,12 @@ export default function Home() {
           </div>
           {logoutError && <div className="logout-error" role="alert">{logoutError}</div>}
         </header>
+        {notice && (
+          <div className="notice-bar" role="status">
+            <span>{notice}</span>
+            <button type="button" onClick={() => setNotice("")} aria-label="Tutup pemberitahuan"><X size={15} /></button>
+          </div>
+        )}
 
         <section className="content">
           {activeView === "dashboard" ? (
@@ -1083,6 +1173,9 @@ export default function Home() {
                     {!item.active && item.role === "EMPLOYEE" && (
                       <button className="primary-button" onClick={() => approveUser(item.id)}>Setujui</button>
                     )}
+                    {canResetPassword(item) && (
+                      <button className="secondary-button small" onClick={() => { setResetError(""); setResetTarget(item); }}><KeyRound size={13} />Reset password</button>
+                    )}
                   </div>
                 </article>
               ))}
@@ -1127,6 +1220,36 @@ export default function Home() {
                 <button type="button" className="auth-switch" onClick={() => { setAuthMode("login"); setRegistrationError(""); }}>Kembali ke login</button>
               </form>
             )}
+          </div>
+        </div>
+      )}
+
+      {passwordModal && (
+        <div className="modal-backdrop" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && setPasswordModal(false)}>
+          <div className="modal">
+            <div className="modal-header"><div><h2>Ganti password</h2><p>Sesi di perangkat lain akan berakhir</p></div><button onClick={() => setPasswordModal(false)} aria-label="Tutup"><X size={20} /></button></div>
+            <form onSubmit={changePassword}>
+              {passwordError && <div className="login-error">{passwordError}</div>}
+              <label>Password saat ini<input name="currentPassword" type="password" required autoComplete="current-password" maxLength={128} /></label>
+              <label>Password baru<input name="newPassword" type="password" required minLength={10} maxLength={128} autoComplete="new-password" /></label>
+              <label>Konfirmasi password baru<input name="confirmPassword" type="password" required minLength={10} maxLength={128} autoComplete="new-password" /></label>
+              <p className="form-hint">Minimal 10 karakter dan berbeda dari password saat ini.</p>
+              <div className="modal-actions"><button type="button" className="secondary-button" onClick={() => setPasswordModal(false)}>Batal</button><button type="submit" className="primary-button" disabled={passwordSaving}>{passwordSaving ? "Menyimpan..." : "Ganti password"}</button></div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {resetTarget && (
+        <div className="modal-backdrop" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && setResetTarget(null)}>
+          <div className="modal">
+            <div className="modal-header"><div><h2>Reset password</h2><p>{resetTarget.name} · {resetTarget.email}</p></div><button onClick={() => setResetTarget(null)} aria-label="Tutup"><X size={20} /></button></div>
+            <form onSubmit={resetUserPassword}>
+              {resetError && <div className="login-error">{resetError}</div>}
+              <label>Password baru<input name="newPassword" type="password" required minLength={10} maxLength={128} autoComplete="new-password" /></label>
+              <p className="form-hint">Pengguna akan keluar dari semua perangkat. Sampaikan password baru lewat kanal yang aman, dan minta pengguna menggantinya setelah masuk.</p>
+              <div className="modal-actions"><button type="button" className="secondary-button" onClick={() => setResetTarget(null)}>Batal</button><button type="submit" className="primary-button" disabled={resetSaving}>{resetSaving ? "Menyimpan..." : "Reset password"}</button></div>
+            </form>
           </div>
         </div>
       )}

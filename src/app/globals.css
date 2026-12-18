@@ -126,3 +126,6 @@ html[data-theme="dark"] .qr-box img{background:#fff;padding:4px}
 html[data-theme="dark"] :is(.bars span,.legend li,.sidebar-help strong,.sidebar-help span,.value-card small,.legend-empty,.metric-card span,.metric-card small){color:#aab4cc}
 html[data-theme="dark"] :is(.metric-icon.navy,.metric-icon.green,.metric-icon.blue,.metric-icon.orange,.metric-icon.purple,.metric-icon.red){background:#222d4d}
 html[data-theme="dark"] .metric-icon.green{color:#6fcf9d}html[data-theme="dark"] .metric-icon.orange{color:#e9a96a}html[data-theme="dark"] .metric-icon.red{color:#ee8f95}html[data-theme="dark"] .metric-icon.purple{color:#b49ad8}html[data-theme="dark"] .metric-icon.navy,html[data-theme="dark"] .metric-icon.blue{color:#8fabf0}
+.notice-bar{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:14px 30px 0;padding:10px 14px;border:1px solid #cce7d7;background:#f1faf5;color:#327b53;border-radius:8px;font-size:12px}.notice-bar button{border:0;background:transparent;color:inherit;display:grid;place-items:center}
+@media (max-width:760px){.notice-bar{margin:10px 14px 0}.logout-button{padding:0 8px}.top-actions .logout-button{font-size:0}.top-actions .logout-button svg{margin:0}}
+html[data-theme="dark"] .notice-bar{background:#16301f;border-color:#2c5a3b;color:#8fd3a8}
