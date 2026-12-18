@@ -478,7 +478,11 @@ Hal-hal ini perlu diketahui sebelum operasional penuh atau membagikan situs seca
 6. ~~Registrasi terbuka belum memiliki rate limiting~~ — **sebagian selesai**: login dibatasi 5 kegagalan per email dan 20 per IP per 15 menit, pendaftaran 5 percobaan per IP per jam, ganti password 5 kegagalan per 15 menit (respons 429). Pembatas berada di memori satu proses (reset saat restart, tidak dibagi antar-instance). Alamat IP diambil dari entri terkanan `X-Forwarded-For` (asumsi satu proxy tepercaya, mis. Traefik). **Verifikasi email belum ada.**
 7. ~~Belum ada reset password~~ — **sebagian selesai**: pengguna dapat mengganti password sendiri (menu *Ganti password*) dan Admin dapat mereset password pengguna (Admin PT hanya karyawan PT-nya). Lupa password mandiri lewat email **belum ada** (butuh layanan email). Notifikasi email juga belum ada.
 8. **Backup belum otomatis** dan perlu disiapkan serta diuji.
-9. **Tinjau advisories dependency sebelum penggunaan publik luas.** Build-time/tooling dependency, khususnya rantai Prisma CLI, perlu diaudit dan diperbarui dengan pengujian.
+9. ~~Tinjau advisories dependency~~ — **selesai (audit 2026-12-18): `npm audit` melaporkan 0 kerentanan.** Rinciannya:
+   - `cross-spawn` (kritis, hanya berdampak di Windows) dan `minimatch` (rendah) diperbarui lewat `npm audit fix`. Keduanya hanya alat pengembangan (ESLint).
+   - `effect` dan `deepmerge-ts` dibawa oleh Prisma CLI 6.x yang memaku versi lamanya; perbaikan resmi baru ada di Prisma 7 (perubahan besar). Sebagai gantinya dipakai `overrides` di `package.json` (`effect` 3.22.6, `deepmerge-ts` 8.0.2). Telah diuji: `prisma validate`, `generate`, `migrate deploy` dari nol, `migrate status`, dan seed. **Cabut override ini saat Prisma dinaikkan ke versi yang sudah memperbaikinya**, supaya tidak menutupi masalah di masa depan.
+   - Image production (`runner`) tidak memuat `effect`/`deepmerge-ts` sama sekali; paket itu hanya ada di service `migrate` (target `builder`) yang berjalan sebentar saat deploy. Kopi `npm` bawaan image dasar `node:22-alpine` masih memuat `cross-spawn` 7.0.6; itu milik image dasar, bukan dependency proyek, dan hanya rentan di Windows. Dockerfile memakai tag `node:22-alpine` yang bergerak, jadi build baru otomatis mengambil image dasar terbaru.
+   - Ulangi audit secara berkala: `npm audit` (semua) dan `npm audit --omit=dev` (hanya production).
 
 README ini mencatat kondisi yang ditemukan pada kode saat dibuat. Perbarui bagian ini setiap kali keterbatasan diperbaiki.
 
