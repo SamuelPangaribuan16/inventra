@@ -18,7 +18,10 @@
     "test:security": "tsx --test tests/security-api.test.ts",
     "test:unit": "tsx --test tests/rate-limit.test.ts",
     "test:features": "tsx --test tests/features-api.test.ts",
-    "test": "tsx --test tests/*.test.ts"
+    "test": "tsx --test tests/*.test.ts",
+    "backup": "bash scripts/backup.sh run",
+    "backup:verify": "bash scripts/backup.sh verify",
+    "test:backup": "bash tests/backup-selftest.sh"
   },
   "dependencies": {
     "@prisma/client": "^6.19.3",

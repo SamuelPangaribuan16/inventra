@@ -286,13 +286,39 @@ Jika mengubah struktur database, buat migration development yang sesuai dan revi
 
 ### Backup wajib
 
-Konfigurasi saat ini menggunakan volume persisten tetapi **belum memasang backup otomatis**. Administrator VPS perlu:
+Volume persisten bukan backup. Repo menyediakan skrip `scripts/backup.sh` (dan tes `tests/backup-selftest.sh`), tetapi **penjadwalan di VPS belum dipasang**; itu langkah manual administrator (lihat di bawah).
 
-1. Menjadwalkan backup PostgreSQL.
-2. Membackup volume file `inventra_uploads` juga, bukan hanya database.
-3. Menyimpan backup terenkripsi di lokasi terpisah dari VPS.
+Perintah (dari folder proyek):
+
+```bash
+bash scripts/backup.sh run                 # buat backup baru -> ./backups
+bash scripts/backup.sh verify              # pulihkan backup terbaru ke database sementara & bandingkan jumlah baris
+bash scripts/backup.sh restore backups/inventra-db-XXXX.dump --into inventra_pulih
+```
+
+Yang dilakukan skrip:
+- `pg_dump` format custom ke berkas `.dump` (izin 600, folder 700) + checksum `.sha256`. Ditulis ke berkas `.part` dulu dan baru dipindah bila lengkap, jadi kegagalan tidak meninggalkan backup setengah jadi.
+- Folder lampiran ikut diarsipkan bila `BACKUP_UPLOADS_DIR` diisi.
+- Rotasi: backup milik skrip yang lebih tua dari `RETENTION_DAYS` (default 14) dihapus; berkas lain tidak disentuh.
+- `verify` memeriksa checksum, memulihkan ke database sementara, membandingkan jumlah baris tiap tabel, lalu menghapus database sementara. `--strict` menggagalkan bila ada perbedaan.
+- `restore` tidak pernah menimpa apa pun tanpa `--replace --yes`, dan menolak berkas yang checksumnya tidak cocok.
+- Koneksi dari `DATABASE_URL` (lingkungan atau `.env`); tambahkan `PG_CONTAINER=<nama container postgres>` bila `pg_dump` tidak terpasang di host dan Postgres berjalan di Docker. Kredensial tidak dicetak ke log.
+
+Memasang di VPS (manual, oleh administrator):
+1. Salin repo/skrip ke VPS dan pastikan `DATABASE_URL` serta (bila perlu) `PG_CONTAINER` benar. Uji dulu dengan `run` lalu `verify` secara manual.
+2. Jadwalkan lewat cron, misalnya harian pukul 02:30 (`crontab -e`), dengan `BACKUP_DIR` di luar folder repo dan `BACKUP_UPLOADS_DIR` menunjuk ke volume lampiran:
+   `30 2 * * * cd /path/inventra && BACKUP_DIR=/var/backups/inventra PG_CONTAINER=<container> bash scripts/backup.sh run >> /var/log/inventra-backup.log 2>&1`
+3. **Salin backup keluar dari VPS** (mis. `rclone`/`rsync` ke penyimpanan lain, terenkripsi). Backup yang hanya ada di VPS yang sama ikut hilang bila VPS rusak.
+4. Jalankan `verify` secara berkala (mis. mingguan) dan setelah mengubah cara backup. Backup yang belum pernah diuji pulih belum bisa dianggap ada.
+5. Backup berisi data sensitif (termasuk hash password): batasi aksesnya.
+
+Daftar kewajiban administrator:
+
+1. Menjadwalkan backup PostgreSQL (skrip di atas).
+2. Membackup folder lampiran juga, bukan hanya database.
+3. Menyimpan salinan terenkripsi di lokasi terpisah dari VPS.
 4. Menetapkan berapa lama backup disimpan dan siapa yang dapat mengaksesnya.
-5. Menguji pemulihan (restore) secara berkala.
+5. Menguji pemulihan secara berkala.
 6. Membuat backup sebelum migration penting.
 
 Tanpa backup file lampiran, metadata lampiran di database bisa tersisa sementara file aslinya hilang.
@@ -464,7 +490,7 @@ Baca prompt yang tampil sebelum menyetujui pembaruan. Jika pembaruan memasang ke
 
 Jangan gunakan `docker compose down -v`, `docker volume prune`, atau `docker system prune --volumes` sebagai langkah rutin. Perintah tersebut dapat menghapus data production.
 
-Monitoring berbasis alert dan backup otomatis belum dikonfigurasi. Untuk cara menyiapkan backup database serta lampiran, lihat bagian [Backup wajib](#backup-wajib).
+Monitoring berbasis alert dan penjadwalan backup di VPS belum dikonfigurasi (skrip backup sudah tersedia). Untuk cara menyiapkan backup database serta lampiran, lihat bagian [Backup wajib](#backup-wajib).
 
 ## 12. Keterbatasan saat ini dan pekerjaan lanjutan
 
@@ -477,7 +503,7 @@ Hal-hal ini perlu diketahui sebelum operasional penuh atau membagikan situs seca
 5. ~~Pengembalian pinjaman belum menyediakan semua kondisi~~ — **selesai**: tersedia, servis, atau rusak.
 6. ~~Registrasi terbuka belum memiliki rate limiting~~ — **sebagian selesai**: login dibatasi 5 kegagalan per email dan 20 per IP per 15 menit, pendaftaran 5 percobaan per IP per jam, ganti password 5 kegagalan per 15 menit (respons 429). Pembatas berada di memori satu proses (reset saat restart, tidak dibagi antar-instance). Alamat IP diambil dari entri terkanan `X-Forwarded-For` (asumsi satu proxy tepercaya, mis. Traefik). **Verifikasi email belum ada.**
 7. ~~Belum ada reset password~~ — **sebagian selesai**: pengguna dapat mengganti password sendiri (menu *Ganti password*) dan Admin dapat mereset password pengguna (Admin PT hanya karyawan PT-nya). Lupa password mandiri lewat email **belum ada** (butuh layanan email). Notifikasi email juga belum ada.
-8. **Backup belum otomatis** dan perlu disiapkan serta diuji.
+8. **Backup**: skrip backup/verify/restore sudah ada dan diuji (`npm run test:backup`, 39 pemeriksaan), tetapi **jadwal cron dan penyalinan ke luar VPS belum dipasang** di production; itu perlu dikerjakan administrator.
 9. ~~Tinjau advisories dependency~~ — **selesai (audit 2026-12-18): `npm audit` melaporkan 0 kerentanan.** Rinciannya:
    - `cross-spawn` (kritis, hanya berdampak di Windows) dan `minimatch` (rendah) diperbarui lewat `npm audit fix`. Keduanya hanya alat pengembangan (ESLint).
    - `effect` dan `deepmerge-ts` dibawa oleh Prisma CLI 6.x yang memaku versi lamanya; perbaikan resmi baru ada di Prisma 7 (perubahan besar). Sebagai gantinya dipakai `overrides` di `package.json` (`effect` 3.22.6, `deepmerge-ts` 8.0.2). Telah diuji: `prisma validate`, `generate`, `migrate deploy` dari nol, `migrate status`, dan seed. **Cabut override ini saat Prisma dinaikkan ke versi yang sudah memperbaikinya**, supaya tidak menutupi masalah di masa depan.
