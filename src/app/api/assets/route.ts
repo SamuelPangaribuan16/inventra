@@ -1,6 +1,7 @@
-import { AssetAction, AssetStatus, Prisma, Role } from "@prisma/client";
+import { AssetStatus, Prisma, Role } from "@prisma/client";
 import { NextResponse } from "next/server";
 import { z } from "zod";
+import { createAssetForCompany } from "@/lib/asset-create";
 import { getSession } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 
@@ -112,43 +113,16 @@ export async function POST(request: Request) {
     if (duplicate) return NextResponse.json({ message: "Serial number sudah digunakan aset lain." }, { status: 409 });
   }
 
-  const categoryCodes: Record<string, string> = {
-    Laptop: "LPT", "PC Desktop": "PCD", Monitor: "MON", Printer: "PRN",
-    Jaringan: "NTW", Furnitur: "FUR", Aksesoris: "ACS", Lainnya: "OTH",
-  };
-  const categoryCode = categoryCodes[parsed.data.category] || "OTH";
-
   try {
-    const asset = await prisma.$transaction(async (tx) => {
-      await tx.$queryRaw`SELECT "id" FROM "Company" WHERE "id" = ${company.id} FOR UPDATE`;
-      const count = await tx.asset.count({
-        where: { companyId: company.id, code: { startsWith: `${company.code}-${categoryCode}-` } },
-      });
-      const code = `${company.code}-${categoryCode}-${String(count + 1).padStart(3, "0")}`;
-      const created = await tx.asset.create({
-        data: {
-          code,
-          name: parsed.data.name,
-          category: parsed.data.category,
-          companyId: company.id,
-          serialNumber: parsed.data.serialNumber || null,
-          location: parsed.data.location || null,
-          purchaseDate: parsed.data.purchaseDate ? new Date(parsed.data.purchaseDate) : null,
-          purchasePrice: parsed.data.purchasePrice ? new Prisma.Decimal(String(parsed.data.purchasePrice)) : null,
-          warrantyUntil: parsed.data.warrantyUntil ? new Date(parsed.data.warrantyUntil) : null,
-          notes: parsed.data.notes || null,
-        },
-      });
-      await tx.assetHistory.create({
-        data: {
-          assetId: created.id,
-          actorId: user.id,
-          action: AssetAction.CREATED,
-          newStatus: AssetStatus.AVAILABLE,
-          notes: "Aset ditambahkan",
-        },
-      });
-      return created;
+    const asset = await createAssetForCompany(company, user.id, {
+      name: parsed.data.name,
+      category: parsed.data.category,
+      serialNumber: parsed.data.serialNumber,
+      location: parsed.data.location,
+      purchaseDate: parsed.data.purchaseDate,
+      purchasePrice: parsed.data.purchasePrice,
+      warrantyUntil: parsed.data.warrantyUntil,
+      notes: parsed.data.notes,
     });
     return NextResponse.json({ asset }, { status: 201 });
   } catch (error) {
