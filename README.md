@@ -470,17 +470,26 @@ Monitoring berbasis alert dan backup otomatis belum dikonfigurasi. Untuk cara me
 
 Hal-hal ini perlu diketahui sebelum operasional penuh atau membagikan situs secara luas:
 
-1. **Form Tambah Aset belum memuat semua field.** Form web mengirim nama, perusahaan, kategori, serial number, lokasi, dan garansi. Tanggal perolehan, harga perolehan, serta catatan belum tersedia di form, walaupun backend memiliki sebagian field tersebut.
-2. **Belum ada UI edit detail aset.** Endpoint backend untuk mengubah detail aset ada, tetapi halaman belum memiliki form edit.
-3. **Tindakan serah/lepas aset dan ubah status tidak memiliki kontrol lengkap di UI.** Backend memiliki endpoint untuk tindakan ini, tetapi dashboard belum menyediakan alur administrasi lengkap.
-4. **Filter status belum mencakup semua status.** Status `Dihapus buku` belum tersedia sebagai pilihan filter di halaman.
-5. **Pengembalian pinjaman pada UI belum menyediakan semua kondisi.** Backend mendukung pengembalian tersedia, servis, atau rusak; kontrol UI saat ini hanya menawarkan tersedia atau servis.
+1. ~~Form Tambah Aset belum lengkap~~ — **selesai**: tanggal perolehan, harga perolehan, dan catatan kini tersedia.
+2. ~~Belum ada UI edit aset~~ — **selesai**: tombol *Ubah data* di detail aset.
+3. ~~Serah/lepas aset dan ubah status belum ada di UI~~ — **selesai**: panel *Tindakan aset* (serahkan, lepas, servis, rusak, tandai tersedia, hapus buku).
+4. ~~Filter status belum mencakup semua status~~ — **selesai**.
+5. ~~Pengembalian pinjaman belum menyediakan semua kondisi~~ — **selesai**: tersedia, servis, atau rusak.
 6. **Registrasi terbuka belum memiliki rate limiting atau verifikasi email.** Tambahkan perlindungan sebelum mempromosikan URL ke publik.
 7. **Belum ada lupa/reset password mandiri** dan belum ada pengiriman email/notifikasi operasional.
 8. **Backup belum otomatis** dan perlu disiapkan serta diuji.
 9. **Tinjau advisories dependency sebelum penggunaan publik luas.** Build-time/tooling dependency, khususnya rantai Prisma CLI, perlu diaudit dan diperbarui dengan pengujian.
 
 README ini mencatat kondisi yang ditemukan pada kode saat dibuat. Perbarui bagian ini setiap kali keterbatasan diperbaiki.
+
+### Fitur tambahan (branch `feature/inventory-enhancements`)
+
+- **QR code per aset**: di detail aset, dengan tombol cetak label. QR berisi tautan `/?asset=<id>`; setelah login, aset langsung terbuka. Pemindaian memakai kamera ponsel biasa (aplikasi tidak memindai sendiri karena `Permissions-Policy` memblokir kamera).
+- **Ekspor CSV** (terbaca di Excel) dan **impor CSV** (Admin, maks. 500 baris, template tersedia di dialog impor; endpoint `POST /api/assets/import`). Kode PT dipakai pada kolom `kode_pt`.
+- **Grafik dashboard**: status, kategori, PT, dan total nilai perolehan (hanya peran yang boleh melihat harga).
+- **Peringatan**: lonceng notifikasi dan panel *Perlu perhatian* kini memfilter daftar aset.
+- **Pencarian/filter lanjutan**: kategori, garansi sampai tanggal, urutan, dan paginasi; pencarian mencakup pemegang dan lokasi.
+- **Mode gelap** dan tampilan kartu di ponsel.
 
 ## 13. Troubleshooting singkat
 
