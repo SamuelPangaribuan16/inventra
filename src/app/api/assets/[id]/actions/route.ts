@@ -7,6 +7,7 @@ import { prisma } from "@/lib/prisma";
 const actionSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("ASSIGN"), userId: z.string().min(1), notes: z.string().trim().max(500).optional() }),
   z.object({ action: z.literal("RELEASE"), notes: z.string().trim().max(500).optional() }),
+  z.object({ action: z.literal("MARK_AVAILABLE"), notes: z.string().trim().max(500).optional() }),
   z.object({
     action: z.literal("SET_STATUS"),
     status: z.enum(["IN_SERVICE", "DAMAGED", "RETIRED"]),
@@ -49,6 +50,12 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
         await tx.assetHolding.delete({ where: { assetId: id } });
         nextStatus = AssetStatus.AVAILABLE;
         action = AssetAction.RETURNED;
+      } else if (parsed.data.action === "MARK_AVAILABLE") {
+        if (current.status !== AssetStatus.IN_SERVICE && current.status !== AssetStatus.DAMAGED) {
+          throw new ActionError("Hanya aset servis atau rusak yang dapat ditandai tersedia.", 409);
+        }
+        nextStatus = AssetStatus.AVAILABLE;
+        action = AssetAction.RETURNED;
       } else {
         if (current.status === AssetStatus.BORROWED) throw new ActionError("Peminjaman aktif harus diselesaikan melalui alur pengembalian.", 409);
         if (current.holding) {
@@ -67,7 +74,9 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
             ? `Diserahkan kepada ${ (await tx.user.findUniqueOrThrow({ where: { id: parsed.data.userId } })).name }`
             : parsed.data.action === "RELEASE"
               ? `Dikembalikan oleh ${current.holding?.user.name ?? "pemegang"}`
-              : null),
+              : parsed.data.action === "MARK_AVAILABLE"
+                ? "Aset selesai diperbaiki dan tersedia kembali"
+                : null),
         },
       });
       return updated;
