@@ -121,3 +121,8 @@ html[data-theme="dark"] .login-error,html[data-theme="dark"] .management-error,h
 html[data-theme="dark"] .registration-success{background:#16301f;border-color:#2c5a3b;color:#8fd3a8}
 html[data-theme="dark"] .modal-header,html[data-theme="dark"] .modal-actions,html[data-theme="dark"] .login-brand{border-color:var(--line)}
 html[data-theme="dark"] .qr-box img{background:#fff;padding:4px}
+.filters .search-box{width:min(240px,100%);flex:1 1 200px}.filters select{min-width:0;flex:0 1 150px}.date-filter{flex:0 0 auto;white-space:nowrap}.date-filter input{width:140px}
+.filters select{flex:0 1 125px}.filters .search-box{flex:1 1 150px}.date-filter input{width:132px}
+html[data-theme="dark"] :is(.bars span,.legend li,.sidebar-help strong,.sidebar-help span,.value-card small,.legend-empty,.metric-card span,.metric-card small){color:#aab4cc}
+html[data-theme="dark"] :is(.metric-icon.navy,.metric-icon.green,.metric-icon.blue,.metric-icon.orange,.metric-icon.purple,.metric-icon.red){background:#222d4d}
+html[data-theme="dark"] .metric-icon.green{color:#6fcf9d}html[data-theme="dark"] .metric-icon.orange{color:#e9a96a}html[data-theme="dark"] .metric-icon.red{color:#ee8f95}html[data-theme="dark"] .metric-icon.purple{color:#b49ad8}html[data-theme="dark"] .metric-icon.navy,html[data-theme="dark"] .metric-icon.blue{color:#8fabf0}
