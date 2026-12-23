@@ -25,15 +25,21 @@ async function main() {
 
   const password = process.env.DEMO_SEED_PASSWORD || "admin123";
   const passwordHash = await bcrypt.hash(password, 12);
+  // Di demo publik password akun Karyawan/Manajemen dibagikan, jadi akun admin wajib berbeda.
+  const adminPassword = process.env.DEMO_ADMIN_PASSWORD || password;
+  if (process.env.DEMO_MODE === "true" && (adminPassword === password || adminPassword.length < 12)) {
+    throw new Error("Mode demo: isi DEMO_ADMIN_PASSWORD (min. 12 karakter) yang berbeda dari DEMO_SEED_PASSWORD.");
+  }
+  const adminPasswordHash = await bcrypt.hash(adminPassword, 12);
   const superAdmin = await prisma.user.upsert({
     where: { email: "admin@inventra.id" },
     update: {},
-    create: { name: "Super Admin", email: "admin@inventra.id", passwordHash, role: Role.SUPER_ADMIN },
+    create: { name: "Super Admin", email: "admin@inventra.id", passwordHash: adminPasswordHash, role: Role.SUPER_ADMIN },
   });
   await prisma.user.upsert({
     where: { email: "mja@inventra.id" },
     update: {},
-    create: { name: "Admin Maju Jaya", email: "mja@inventra.id", passwordHash, role: Role.ADMIN_PT, companyId: mja.id },
+    create: { name: "Admin Maju Jaya", email: "mja@inventra.id", passwordHash: adminPasswordHash, role: Role.ADMIN_PT, companyId: mja.id },
   });
   const employee = await prisma.user.upsert({
     where: { email: "andi@inventra.id" },

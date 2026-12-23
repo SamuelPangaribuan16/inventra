@@ -129,3 +129,5 @@ html[data-theme="dark"] .metric-icon.green{color:#6fcf9d}html[data-theme="dark"]
 .notice-bar{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:14px 30px 0;padding:10px 14px;border:1px solid #cce7d7;background:#f1faf5;color:#327b53;border-radius:8px;font-size:12px}.notice-bar button{border:0;background:transparent;color:inherit;display:grid;place-items:center}
 @media (max-width:760px){.notice-bar{margin:10px 14px 0}.logout-button{padding:0 8px}.top-actions .logout-button{font-size:0}.top-actions .logout-button svg{margin:0}}
 html[data-theme="dark"] .notice-bar{background:#16301f;border-color:#2c5a3b;color:#8fd3a8}
+.demo-banner{padding:9px 30px;background:#fff7e0;border-bottom:1px solid #f0dca0;color:#7a5b0c;font-size:12px}
+html[data-theme="dark"] .demo-banner{background:#332a12;border-color:#5b4a1c;color:#f0d68a}

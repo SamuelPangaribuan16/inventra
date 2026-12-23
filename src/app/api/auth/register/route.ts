@@ -3,6 +3,7 @@ import { Prisma } from "@prisma/client";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
+import { demoForbidden, isDemoMode } from "@/lib/demo";
 import { blockedFor, getClientIp, LIMITS, recordHit, tooManyRequests } from "@/lib/rate-limit";
 
 const registrationSchema = z.object({
@@ -26,6 +27,7 @@ export async function GET() {
 }
 
 export async function POST(request: Request) {
+  if (isDemoMode()) return demoForbidden();
   // Setiap percobaan dihitung (berhasil atau tidak) agar pendaftaran massal dari satu IP terbatas.
   const ipKey = `register:ip:${getClientIp(request)}`;
   const blocked = blockedFor(ipKey, LIMITS.register.max);

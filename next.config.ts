@@ -4,6 +4,8 @@ const nextConfig: NextConfig = {
   output: "standalone",
   cacheComponents: true,
   partialPrefetching: true,
+  // Ditanam saat build supaya UI tahu mode demo; API membaca DEMO_MODE saat runtime.
+  env: { NEXT_PUBLIC_DEMO_MODE: process.env.DEMO_MODE === "true" ? "true" : "false" },
   async headers() {
     return [
       {
