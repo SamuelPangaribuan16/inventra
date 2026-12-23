@@ -938,7 +938,7 @@ export default function Home() {
           {logoutError && <div className="logout-error" role="alert">{logoutError}</div>}
         </header>
         {DEMO_MODE && (
-          <div className="demo-banner" role="note">Mode demo: data contoh, direset berkala. Pendaftaran, pengelolaan akun, dan unggah lampiran dimatikan.</div>
+          <div className="demo-banner" role="note">Mode demo: data contoh. Pendaftaran, pengelolaan akun, dan unggah lampiran dimatikan.</div>
         )}
         {notice && (
           <div className="notice-bar" role="status">
