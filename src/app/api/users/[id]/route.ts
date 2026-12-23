@@ -4,6 +4,7 @@ import { Role } from "@prisma/client";
 import { z } from "zod";
 import { getSession } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
+import { demoForbidden, isDemoMode } from "@/lib/demo";
 
 const bodySchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("APPROVE") }),
@@ -17,6 +18,7 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
     return NextResponse.json({ message: "Tidak memiliki izin mengelola pengguna." }, { status: 403 });
   }
 
+  if (isDemoMode()) return demoForbidden();
   const parsed = bodySchema.safeParse(await request.json().catch(() => null));
   if (!parsed.success) {
     const issue = parsed.error.issues[0];

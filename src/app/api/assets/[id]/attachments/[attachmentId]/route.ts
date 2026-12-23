@@ -3,6 +3,7 @@ import { basename } from "path";
 import { NextResponse } from "next/server";
 import { Role } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
+import { demoForbidden, isDemoMode } from "@/lib/demo";
 import { getAccessibleAsset, getAttachmentPath } from "@/lib/asset-attachments";
 
 type Context = { params: Promise<{ id: string; attachmentId: string }> };
@@ -49,6 +50,7 @@ export async function DELETE(_request: Request, context: Context) {
     return NextResponse.json({ message: "Anda tidak memiliki izin menghapus lampiran." }, { status: 403 });
   }
 
+  if (isDemoMode()) return demoForbidden();
   const attachment = await prisma.assetAttachment.findFirst({
     where: { id: attachmentId, assetId: id },
     select: { id: true, fileName: true },

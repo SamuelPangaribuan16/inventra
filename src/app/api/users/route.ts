@@ -4,6 +4,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getSession } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
+import { demoForbidden, isDemoMode } from "@/lib/demo";
 
 const userSchema = z.object({
   name: z.string().trim().min(2).max(120),
@@ -33,6 +34,7 @@ export async function POST(request: Request) {
   if (actor.role !== Role.SUPER_ADMIN && actor.role !== Role.ADMIN_PT) {
     return NextResponse.json({ message: "Tidak memiliki izin membuat pengguna." }, { status: 403 });
   }
+  if (isDemoMode()) return demoForbidden();
   const parsed = userSchema.safeParse(await request.json().catch(() => null));
   if (!parsed.success) return NextResponse.json({ message: "Data pengguna tidak valid.", errors: parsed.error.flatten() }, { status: 400 });
 

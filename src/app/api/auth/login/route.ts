@@ -1,6 +1,7 @@
 import bcrypt from "bcryptjs";
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
+import { isDemoMode } from "@/lib/demo";
 import { createSessionToken, DUMMY_PASSWORD_HASH, setSessionCookie } from "@/lib/auth";
 import { blockedFor, getClientIp, LIMITS, recordHit, resetKey, tooManyRequests } from "@/lib/rate-limit";
 
@@ -16,7 +17,9 @@ export async function POST(request: Request) {
   const email = body.email.toLowerCase().trim();
   const emailKey = `login:email:${email}`;
   const ipKey = `login:ip:${getClientIp(request)}`;
-  const blocked = blockedFor(emailKey, LIMITS.loginEmail.max) ?? blockedFor(ipKey, LIMITS.loginIp.max);
+  // Di mode demo akun dipakai bersama: batas per email akan membuat satu pengunjung bisa mengunci semua orang.
+  const emailBlocked = isDemoMode() ? null : blockedFor(emailKey, LIMITS.loginEmail.max);
+  const blocked = emailBlocked ?? blockedFor(ipKey, LIMITS.loginIp.max);
   if (blocked) return tooManyRequests(blocked);
 
   const user = await prisma.user.findUnique({ where: { email } });

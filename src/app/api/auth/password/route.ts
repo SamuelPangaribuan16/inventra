@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { createSessionToken, getSession, setSessionCookie } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
+import { demoForbidden, isDemoMode } from "@/lib/demo";
 import { blockedFor, LIMITS, recordHit, resetKey, tooManyRequests } from "@/lib/rate-limit";
 
 const schema = z.object({
@@ -18,6 +19,8 @@ const schema = z.object({
 export async function POST(request: Request) {
   const session = await getSession();
   if (!session) return NextResponse.json({ message: "Belum login." }, { status: 401 });
+
+  if (isDemoMode()) return demoForbidden();
 
   const key = `password:user:${session.id}`;
   const blocked = blockedFor(key, LIMITS.password.max);

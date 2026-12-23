@@ -2,6 +2,7 @@ import { randomUUID } from "crypto";
 import { unlink, writeFile } from "fs/promises";
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
+import { demoForbidden, isDemoMode } from "@/lib/demo";
 import {
   attachmentTypes,
   ensureAttachmentStorageDirectory,
@@ -38,6 +39,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     return NextResponse.json({ message: "Anda tidak memiliki izin mengunggah lampiran." }, { status: 403 });
   }
 
+  if (isDemoMode()) return demoForbidden();
   const formData = await request.formData().catch(() => null);
   if (!formData) {
     return NextResponse.json({ message: "Lampiran tidak valid." }, { status: 400 });

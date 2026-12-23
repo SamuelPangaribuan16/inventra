@@ -50,6 +50,7 @@ type Asset = {
 const CATEGORIES = ["Laptop", "PC Desktop", "Monitor", "Printer", "Jaringan", "Furnitur", "Aksesoris", "Lainnya"];
 const ALL_STATUSES: Status[] = ["Tersedia", "Dipakai", "Dipinjam", "Servis", "Rusak", "Dihapus buku"];
 const PAGE_SIZE = 15;
+const DEMO_MODE = process.env.NEXT_PUBLIC_DEMO_MODE === "true";
 const rupiahFormat = new Intl.NumberFormat("id-ID", { style: "currency", currency: "IDR", maximumFractionDigits: 0 });
 
 type QuickFilter = "none" | "problem" | "warranty";
@@ -923,7 +924,7 @@ export default function Home() {
               <div><strong>{sessionUser?.name || "Belum login"}</strong><span>Inventra account</span></div>
               <ChevronDown size={16} />
             </div>
-            {sessionUser && (
+            {sessionUser && !DEMO_MODE && (
               <button className="logout-button" onClick={() => { setPasswordError(""); setPasswordModal(true); }}>
                 <KeyRound size={15} />Ganti password
               </button>
@@ -936,6 +937,9 @@ export default function Home() {
           </div>
           {logoutError && <div className="logout-error" role="alert">{logoutError}</div>}
         </header>
+        {DEMO_MODE && (
+          <div className="demo-banner" role="note">Mode demo: data contoh, direset berkala. Pendaftaran, pengelolaan akun, dan unggah lampiran dimatikan.</div>
+        )}
         {notice && (
           <div className="notice-bar" role="status">
             <span>{notice}</span>
@@ -1154,7 +1158,7 @@ export default function Home() {
           <section className="panel">
             <div className="panel-header">
               <div><h2>Daftar pengguna</h2><p>{managedUsers.length} akun terdaftar</p></div>
-              {(sessionUser?.role === "SUPER_ADMIN" || sessionUser?.role === "ADMIN_PT") && (
+              {!DEMO_MODE && (sessionUser?.role === "SUPER_ADMIN" || sessionUser?.role === "ADMIN_PT") && (
                 <div className="header-actions">
                   <button className="primary-button" onClick={() => { setManagementError(""); setUserModal(true); }}><UserRound size={17} />Tambah pengguna</button>
                 </div>
@@ -1170,10 +1174,10 @@ export default function Home() {
                   <small>{item.company?.name || "Semua PT"}</small>
                   <div className="user-controls">
                     <span className={item.active ? "user-state active" : "user-state pending"}>{item.active ? "Aktif" : "Menunggu persetujuan"}</span>
-                    {!item.active && item.role === "EMPLOYEE" && (
+                    {!DEMO_MODE && !item.active && item.role === "EMPLOYEE" && (
                       <button className="primary-button" onClick={() => approveUser(item.id)}>Setujui</button>
                     )}
-                    {canResetPassword(item) && (
+                    {!DEMO_MODE && canResetPassword(item) && (
                       <button className="secondary-button small" onClick={() => { setResetError(""); setResetTarget(item); }}><KeyRound size={13} />Reset password</button>
                     )}
                   </div>
@@ -1199,7 +1203,7 @@ export default function Home() {
                 <label>Email<input name="email" type="email" required autoComplete="username" /></label>
                 <label>Password<input name="password" type="password" required autoComplete="current-password" /></label>
                 <button type="submit" className="primary-button login-submit">Masuk</button>
-                <button type="button" className="auth-switch" onClick={beginRegistration}>Belum punya akun? Daftar sebagai karyawan</button>
+                {!DEMO_MODE && <button type="button" className="auth-switch" onClick={beginRegistration}>Belum punya akun? Daftar sebagai karyawan</button>}
               </form>
             ) : (
               <form onSubmit={register}>
@@ -1477,7 +1481,7 @@ export default function Home() {
               <span>{attachmentLoading ? "Memuat..." : `${selectedAttachments.length} file`}</span>
             </div>
             <div className="attachment-section">
-              {(sessionUser?.role === "SUPER_ADMIN" || sessionUser?.role === "ADMIN_PT") && (
+              {!DEMO_MODE && (sessionUser?.role === "SUPER_ADMIN" || sessionUser?.role === "ADMIN_PT") && (
                 <label className="attachment-upload">
                   <input
                     type="file"
@@ -1498,7 +1502,7 @@ export default function Home() {
                     <span>{Math.max(1, Math.round(attachment.size / 1024))} KB - {new Date(attachment.createdAt).toLocaleDateString("id-ID")}</span>
                   </div>
                   <a href={attachment.downloadUrl}>Unduh</a>
-                  {(sessionUser?.role === "SUPER_ADMIN" || sessionUser?.role === "ADMIN_PT") && (
+                  {!DEMO_MODE && (sessionUser?.role === "SUPER_ADMIN" || sessionUser?.role === "ADMIN_PT") && (
                     <button type="button" onClick={() => deleteAttachment(String(selected.id), attachment.id)}>Hapus</button>
                   )}
                 </div>
