@@ -39,7 +39,8 @@ export async function GET() {
 
 export async function POST(request: Request) {
 	if (isDemoMode()) return demoForbidden();
-	// Setiap percobaan dihitung (berhasil atau tidak) agar pendaftaran massal dari satu IP terbatas.
+	// Setiap percobaan dihitung (berhasil atau tidak) agar
+	// pendaftaran massal dari satu IP terbatas.
 	const ipKey = `register:ip:${getClientIp(request)}`;
 	const blocked = blockedFor(ipKey, LIMITS.register.max);
 	if (blocked) return tooManyRequests(blocked);
@@ -87,7 +88,9 @@ export async function POST(request: Request) {
 			{
 				userId: user.id,
 				message:
-					"Pendaftaran berhasil. Akun menunggu persetujuan Admin PT sebelum dapat digunakan.",
+					"Pendaftaran berhasil. " +
+					"Akun menunggu persetujuan Admin PT " +
+					"sebelum dapat digunakan.",
 			},
 			{ status: 201 },
 		);

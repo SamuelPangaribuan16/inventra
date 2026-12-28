@@ -37,7 +37,10 @@ export type NewAssetInput = {
 	notes?: string | null;
 };
 
-/** Membuat satu aset dengan kode otomatis dan mencatat riwayat CREATED. */
+/**
+ * Membuat satu aset dengan kode otomatis dan mencatat riwayat
+ * CREATED.
+ */
 export async function createAssetForCompany(
 	company: { id: string; code: string },
 	actorId: string,
@@ -45,7 +48,9 @@ export async function createAssetForCompany(
 ) {
 	const categoryCode = categoryCodes[input.category] || "OTH";
 	return prisma.$transaction(async(tx) => {
-		await tx.$queryRaw`SELECT "id" FROM "Company" WHERE "id" = ${company.id} FOR UPDATE`;
+		await tx.$queryRaw`
+			SELECT "id" FROM "Company"
+			WHERE "id" = ${company.id} FOR UPDATE`;
 		const count = await tx.asset.count({
 			where: {
 				companyId: company.id,
@@ -54,7 +59,8 @@ export async function createAssetForCompany(
 				},
 			},
 		});
-		const code = `${company.code}-${categoryCode}-${String(count + 1).padStart(3, "0")}`;
+		const sequence = String(count + 1).padStart(3, "0");
+		const code = [company.code, categoryCode, sequence].join("-");
 		const created = await tx.asset.create({
 			data: {
 				code,

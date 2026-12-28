@@ -30,7 +30,10 @@ const schema = z
 		message: "Konfirmasi password tidak sama.",
 	});
 
-/** Ganti password sendiri. Sesi di perangkat lain otomatis berakhir; sesi ini diperbarui. */
+/**
+ * Ganti password sendiri. Sesi di perangkat lain otomatis berakhir;
+ * sesi ini diperbarui.
+ */
 export async function POST(request: Request) {
 	const session = await getSession();
 	if (!session)
@@ -78,7 +81,8 @@ export async function POST(request: Request) {
 		return NextResponse.json(
 			{
 				message:
-					"Password baru harus berbeda dari password saat ini.",
+					"Password baru harus berbeda " +
+					"dari password saat ini.",
 			},
 			{ status: 400 },
 		);
@@ -94,7 +98,8 @@ export async function POST(request: Request) {
 	const token = await createSessionToken(session, passwordHash);
 	const response = NextResponse.json({
 		message:
-			"Password berhasil diganti. Sesi di perangkat lain telah berakhir.",
+			"Password berhasil diganti. " +
+			"Sesi di perangkat lain telah berakhir.",
 	});
 	setSessionCookie(response, token);
 	return response;

@@ -5,9 +5,11 @@ import { OPEN_BORROW_STATUSES } from "@/lib/borrowing";
 import { prisma } from "@/lib/prisma";
 
 /**
- * Aset yang bisa diajukan untuk dipinjam: semua PT aktif untuk Admin PT dan Super Admin,
+ * Aset yang bisa diajukan untuk dipinjam: semua PT aktif untuk Admin
+ * PT dan Super Admin,
  * hanya PT sendiri untuk Karyawan.
- * Sengaja hanya memuat data pengenal: harga, serial, catatan, dan pemegang tidak boleh bocor antar-PT.
+ * Sengaja hanya memuat data pengenal: harga, serial, catatan, dan
+ * pemegang tidak boleh bocor antar-PT.
  */
 export async function GET() {
 	const user = await getSession();

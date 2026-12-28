@@ -429,7 +429,8 @@ export default function Home() {
 			}),
 		);
 		setAssets(mapped);
-		// Perbarui detail yang sedang dibuka, dan buka aset dari tautan QR (?asset=ID).
+		// Perbarui detail yang sedang dibuka, dan buka aset dari
+		// tautan QR (?asset=ID).
 		setSelected((current) =>
 			current
 				? (mapped.find((item) => item.id === current.id) ??
@@ -629,7 +630,8 @@ export default function Home() {
 		return () => window.clearInterval(timer);
 	}, [selected]);
 
-	// Muat ulang berkala agar pengajuan baru muncul di ikon lonceng tanpa refresh halaman.
+	// Muat ulang berkala agar pengajuan baru muncul di ikon lonceng
+	// tanpa refresh halaman.
 	const signedIn = sessionUser !== null;
 	useEffect(() => {
 		if (!signedIn) return;
@@ -1287,7 +1289,8 @@ export default function Home() {
 		}
 	}
 
-	// Pengajuan antar-PT yang menunggu keputusan pengguna ini (pemilik aset).
+	// Pengajuan antar-PT yang menunggu keputusan pengguna ini
+	// (pemilik aset).
 	const incomingRequests = borrowings.filter(
 		(borrowing) => borrowing.canDecide && borrowing.crossCompany,
 	);

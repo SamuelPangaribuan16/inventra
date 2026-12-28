@@ -20,7 +20,8 @@ async function main() {
 	});
 	if (!parsed.success) {
 		throw new Error(
-			"Provide valid bootstrap admin name, email, and password (at least 16 characters).",
+			"Provide valid bootstrap admin name, email, " +
+				"and password (at least 16 characters).",
 		);
 	}
 

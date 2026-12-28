@@ -48,7 +48,10 @@ function statusText(item: AssetRequestItem): [string, string] {
 	return ["Dipinjamkan", "approved"];
 }
 
-/** Daftar permintaan barang karyawan, beserta tombol Admin PT untuk mencarikan asetnya. */
+/**
+ * Daftar permintaan barang karyawan, beserta tombol Admin PT untuk
+ * mencarikan asetnya.
+ */
 export default function AssetRequests({
 	requests,
 	onChanged,

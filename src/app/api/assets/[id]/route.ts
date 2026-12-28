@@ -1,39 +1,42 @@
 import { AssetAction, AssetStatus, Prisma, Role } from "@prisma/client";
 import { NextResponse } from "next/server";
 import { z } from "zod";
+import {
+	ADMIN_ROLES,
+	canReachCompany,
+	ensure,
+	parseBody,
+	requireUser,
+	route,
+} from "@/lib/api";
 import { ASSET_CATEGORIES } from "@/lib/asset-create";
-import { getSession } from "@/lib/auth";
+import type { SessionUser } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
+
+type Context = { params: Promise<{ id: string }> };
+
+const priceSchema = z.union([
+	z.string().regex(/^\d+(\.\d{1,2})?$/),
+	z.number().nonnegative(),
+	z.null(),
+]);
+const dateSchema = z.union([z.iso.date(), z.null()]);
 
 const updateSchema = z.object({
 	name: z.string().trim().min(1).optional(),
 	category: z.enum(ASSET_CATEGORIES).optional(),
 	serialNumber: z.string().trim().nullable().optional(),
 	location: z.string().trim().nullable().optional(),
-	purchaseDate: z.union([z.iso.date(), z.null()]).optional(),
-	purchasePrice: z
-		.union([
-			z.string().regex(/^\d+(\.\d{1,2})?$/),
-			z.number().nonnegative(),
-			z.null(),
-		])
-		.optional(),
-	warrantyUntil: z.union([z.iso.date(), z.null()]).optional(),
+	purchaseDate: dateSchema.optional(),
+	purchasePrice: priceSchema.optional(),
+	warrantyUntil: dateSchema.optional(),
 	notes: z.string().trim().nullable().optional(),
 });
 
-export async function GET(
-	_request: Request,
-	context: { params: Promise<{ id: string }> },
-) {
-	const user = await getSession();
-	if (!user)
-		return NextResponse.json(
-			{ message: "Belum login." },
-			{ status: 401 },
-		);
-	const { id } = await context.params;
-	const asset = await prisma.asset.findUnique({
+type Update = z.infer<typeof updateSchema>;
+
+function findDetail(id: string) {
+	return prisma.asset.findUnique({
 		where: { id },
 		include: {
 			company: true,
@@ -52,151 +55,119 @@ export async function GET(
 			},
 		},
 	});
-	if (!asset)
-		return NextResponse.json(
-			{ message: "Aset tidak ditemukan." },
-			{ status: 404 },
+}
+
+type Detail = NonNullable<Awaited<ReturnType<typeof findDetail>>>;
+
+function employeeCanSee(userId: string, asset: Detail) {
+	if (asset.status === AssetStatus.AVAILABLE) return true;
+	if (asset.holding?.userId === userId) return true;
+	return asset.borrowings.some((item) => item.borrowerId === userId);
+}
+
+export const GET = route(
+	async(_request: Request, context: Context) => {
+		const user = await requireUser();
+		const { id } = await context.params;
+		const asset = await findDetail(id);
+		ensure(asset, 404, "Aset tidak ditemukan.");
+		ensure(
+			canReachCompany(user, asset.companyId),
+			403,
+			"Tidak memiliki akses ke PT ini.",
 		);
-	if (
-		(user.role === Role.ADMIN_PT || user.role === Role.EMPLOYEE) &&
-		asset.companyId !== user.companyId
-	) {
-		return NextResponse.json(
-			{ message: "Tidak memiliki akses ke PT ini." },
-			{ status: 403 },
+		const isEmployee = user.role === Role.EMPLOYEE;
+		ensure(
+			!isEmployee || employeeCanSee(user.id, asset),
+			403,
+			"Tidak memiliki akses ke aset ini.",
 		);
-	}
-	if (
-		user.role === Role.EMPLOYEE &&
-		asset.status !== AssetStatus.AVAILABLE &&
-		asset.holding?.userId !== user.id &&
-		!asset.borrowings.some(
-			(borrowing) => borrowing.borrowerId === user.id,
-		)
-	) {
-		return NextResponse.json(
-			{ message: "Tidak memiliki akses ke aset ini." },
-			{ status: 403 },
-		);
-	}
-	const { purchasePrice, borrowings, ...safeAsset } = asset;
-	return NextResponse.json({
-		asset: {
-			...safeAsset,
-			purchasePrice:
-				user.role === Role.EMPLOYEE ? null : purchasePrice,
-			activeBorrower: borrowings[0]?.borrower ?? null,
-		},
+		const { purchasePrice, borrowings, ...safeAsset } = asset;
+		return NextResponse.json({
+			asset: {
+				...safeAsset,
+				purchasePrice: isEmployee ? null : purchasePrice,
+				activeBorrower: borrowings[0]?.borrower ?? null,
+			},
+		});
+	},
+);
+
+/** undefined = tidak diubah, null = dikosongkan. */
+function toDate(value: string | null | undefined) {
+	if (value) return new Date(value);
+	return value === null ? null : undefined;
+}
+
+function toPrice(value: Update["purchasePrice"]) {
+	if (value === null || value === undefined) return value;
+	return new Prisma.Decimal(String(value));
+}
+
+async function saveAsset(
+	user: SessionUser,
+	current: { id: string; status: AssetStatus },
+	data: Update,
+) {
+	const { id, status } = current;
+	return prisma.$transaction(async(tx) => {
+		const result = await tx.asset.update({
+			where: { id },
+			data: {
+				...data,
+				purchaseDate: toDate(data.purchaseDate),
+				warrantyUntil: toDate(data.warrantyUntil),
+				purchasePrice: toPrice(data.purchasePrice),
+			},
+		});
+		await tx.assetHistory.create({
+			data: {
+				assetId: id,
+				actorId: user.id,
+				action: AssetAction.UPDATED,
+				oldStatus: status,
+				newStatus: status,
+				notes: "Data aset diperbarui",
+			},
+		});
+		return result;
 	});
 }
 
-export async function PATCH(
-	request: Request,
-	context: { params: Promise<{ id: string }> },
-) {
-	const user = await getSession();
-	if (!user)
-		return NextResponse.json(
-			{ message: "Belum login." },
-			{ status: 401 },
-		);
-	if (user.role !== Role.SUPER_ADMIN && user.role !== Role.ADMIN_PT) {
-		return NextResponse.json(
-			{ message: "Anda tidak memiliki izin mengubah aset." },
-			{ status: 403 },
-		);
-	}
-	const parsed = updateSchema.safeParse(
-		await request.json().catch(() => null),
-	);
-	if (!parsed.success)
-		return NextResponse.json(
-			{
-				message: "Data aset tidak valid.",
-				errors: parsed.error.flatten(),
-			},
-			{ status: 400 },
-		);
-	const { id } = await context.params;
-	const asset = await prisma.asset.findUnique({ where: { id } });
-	if (!asset)
-		return NextResponse.json(
-			{ message: "Aset tidak ditemukan." },
-			{ status: 404 },
-		);
-	if (
-		user.role === Role.ADMIN_PT &&
-		asset.companyId !== user.companyId
-	) {
-		return NextResponse.json(
-			{ message: "Admin PT hanya dapat mengubah aset PT-nya." },
-			{ status: 403 },
-		);
-	}
-	if (parsed.data.serialNumber) {
-		const duplicate = await prisma.asset.findFirst({
-			where: {
-				serialNumber: parsed.data.serialNumber,
-				NOT: { id },
-			},
-		});
-		if (duplicate)
-			return NextResponse.json(
-				{ message: "Serial number sudah digunakan aset lain." },
-				{ status: 409 },
-			);
-	}
-	try {
-		const updated = await prisma.$transaction(async(tx) => {
-			const result = await tx.asset.update({
-				where: { id },
-				data: {
-					...parsed.data,
-					purchaseDate: parsed.data.purchaseDate
-						? new Date(parsed.data.purchaseDate)
-						: parsed.data.purchaseDate === null
-							? null
-							: undefined,
-					warrantyUntil: parsed.data.warrantyUntil
-						? new Date(parsed.data.warrantyUntil)
-						: parsed.data.warrantyUntil === null
-							? null
-							: undefined,
-					purchasePrice:
-						parsed.data.purchasePrice === null
-							? null
-							: parsed.data.purchasePrice === undefined
-								? undefined
-								: new Prisma.Decimal(
-									String(
-										parsed.data.purchasePrice,
-									),
-								),
-				},
-			});
-			await tx.assetHistory.create({
-				data: {
-					assetId: id,
-					actorId: user.id,
-					action: AssetAction.UPDATED,
-					oldStatus: asset.status,
-					newStatus: asset.status,
-					notes: "Data aset diperbarui",
-				},
-			});
-			return result;
-		});
-		return NextResponse.json({ asset: updated });
-	} catch (error) {
-		if (
-			error instanceof Prisma.PrismaClientKnownRequestError &&
-			error.code === "P2002"
-		) {
-			return NextResponse.json(
-				{ message: "Serial number sudah digunakan aset lain." },
-				{ status: 409 },
-			);
-		}
-		throw error;
-	}
+const SERIAL_TAKEN = "Serial number sudah digunakan aset lain.";
+
+async function ensureSerialFree(id: string, data: Update) {
+	if (!data.serialNumber) return;
+	const duplicate = await prisma.asset.findFirst({
+		where: { serialNumber: data.serialNumber, NOT: { id } },
+	});
+	ensure(!duplicate, 409, SERIAL_TAKEN);
 }
+
+export const PATCH = route(
+	async(request: Request, context: Context) => {
+		const user = await requireUser();
+		ensure(
+			ADMIN_ROLES.includes(user.role),
+			403,
+			"Anda tidak memiliki izin mengubah aset.",
+		);
+		const data = await parseBody(
+			request,
+			updateSchema,
+			"Data aset tidak valid.",
+		);
+		const { id } = await context.params;
+		const asset = await prisma.asset.findUnique({ where: { id } });
+		ensure(asset, 404, "Aset tidak ditemukan.");
+		ensure(
+			canReachCompany(user, asset.companyId),
+			403,
+			"Admin PT hanya dapat mengubah aset PT-nya.",
+		);
+		await ensureSerialFree(id, data);
+		const updated = await saveAsset(user, asset, data);
+		return NextResponse.json({ asset: updated });
+	},
+	{ duplicate: SERIAL_TAKEN },
+);

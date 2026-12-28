@@ -1,4 +1,7 @@
-/** Utilitas CSV sisi klien: ekspor (BOM agar terbaca di Excel) dan impor. */
+/**
+ * Utilitas CSV sisi klien: ekspor (BOM agar terbaca di Excel) dan
+ * impor.
+ */
 
 export function toCsv(rows: (string | number | null | undefined)[][]) {
 	const escape = (value: string | number | null | undefined) => {
@@ -27,43 +30,80 @@ export function downloadFile(
 	URL.revokeObjectURL(url);
 }
 
-/** Parser CSV sederhana: mendukung tanda kutip, baris baru dalam sel, pemisah koma atau titik koma. */
+type Parser = {
+	rows: string[][];
+	row: string[];
+	cell: string;
+	quoted: boolean;
+};
+
+function endCell(state: Parser) {
+	state.row.push(state.cell);
+	state.cell = "";
+}
+
+function endRow(state: Parser) {
+	endCell(state);
+	if (state.row.some((value) => value.trim() !== "")) {
+		state.rows.push(state.row);
+	}
+	state.row = [];
+}
+
+/** Mengembalikan jumlah karakter tambahan yang sudah terpakai. */
+function readQuoted(state: Parser, char: string, next?: string) {
+	if (char !== '"') {
+		state.cell += char;
+		return 0;
+	}
+	if (next === '"') {
+		state.cell += '"';
+		return 1;
+	}
+	state.quoted = false;
+	return 0;
+}
+
+function readPlain(state: Parser, char: string, delimiter: string) {
+	if (char === '"') state.quoted = true;
+	else if (char === delimiter) endCell(state);
+	else if (char === "\n") endRow(state);
+	else state.cell += char;
+}
+
+function detectDelimiter(text: string) {
+	const firstLine = text.split(/\r?\n/, 1)[0] ?? "";
+	const semicolons = firstLine.match(/;/g)?.length ?? 0;
+	const commas = firstLine.match(/,/g)?.length ?? 0;
+	return semicolons > commas ? ";" : ",";
+}
+
+/**
+ * Parser CSV sederhana: mendukung tanda kutip, baris baru dalam sel,
+ * pemisah koma atau titik koma.
+ */
 export function parseCsv(input: string): string[][] {
 	const text = input.replace(/^\uFEFF/, "");
-	const firstLine = text.split(/\r?\n/, 1)[0] ?? "";
-	const delimiter =
-		(firstLine.match(/;/g)?.length ?? 0) >
-		(firstLine.match(/,/g)?.length ?? 0)
-			? ";"
-			: ",";
-	const rows: string[][] = [];
-	let row: string[] = [];
-	let cell = "";
-	let quoted = false;
+	const delimiter = detectDelimiter(text);
+	const state: Parser = {
+		rows: [],
+		row: [],
+		cell: "",
+		quoted: false,
+	};
 	for (let i = 0; i < text.length; i += 1) {
 		const char = text[i];
-		if (quoted) {
-			if (char === '"' && text[i + 1] === '"') {
-				cell += '"';
-				i += 1;
-			} else if (char === '"') quoted = false;
-			else cell += char;
-		} else if (char === '"') quoted = true;
-		else if (char === delimiter) {
-			row.push(cell);
-			cell = "";
-		} else if (char === "\n" || char === "\r") {
-			if (char === "\r" && text[i + 1] === "\n") i += 1;
-			row.push(cell);
-			cell = "";
-			if (row.some((value) => value.trim() !== ""))
-				rows.push(row);
-			row = [];
-		} else cell += char;
+		if (state.quoted) {
+			i += readQuoted(state, char, text[i + 1]);
+		} else if (char === "\r") {
+			endRow(state);
+			if (text[i + 1] === "\n") i += 1;
+		} else {
+			readPlain(state, char, delimiter);
+		}
 	}
-	row.push(cell);
-	if (row.some((value) => value.trim() !== "")) rows.push(row);
-	return rows;
+	endRow(state);
+	return state.rows;
 }
 
 export const IMPORT_HEADERS = [
@@ -93,7 +133,10 @@ export const IMPORT_TEMPLATE = toCsv([
 	],
 ]);
 
-/** Ubah baris CSV (dengan header) menjadi objek yang cocok dengan API impor. */
+/**
+ * Ubah baris CSV (dengan header) menjadi objek yang cocok dengan API
+ * impor.
+ */
 export function csvToImportRows(rows: string[][]) {
 	if (rows.length < 2)
 		return {

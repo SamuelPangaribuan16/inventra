@@ -87,12 +87,16 @@ export function getAttachmentStorageDirectory() {
 	return resolvedDirectory;
 }
 
+function isStorageName(name: string) {
+	const uuid = [8, 4, 4, 4, 12]
+		.map((length) => `[0-9a-f]{${length}}`)
+		.join("-");
+	const pattern = `^${uuid}\\.(jpg|png|webp|pdf)$`;
+	return new RegExp(pattern, "i").test(name);
+}
+
 export function getAttachmentPath(storageName: string) {
-	if (
-		!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(jpg|png|webp|pdf)$/i.test(
-			storageName,
-		)
-	) {
+	if (!isStorageName(storageName)) {
 		throw new Error("Invalid attachment storage key.");
 	}
 	return path.join(

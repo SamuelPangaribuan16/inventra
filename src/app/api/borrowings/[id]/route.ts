@@ -3,282 +3,276 @@ import {
 	AssetStatus,
 	BorrowStatus,
 	Prisma,
-	Role,
 } from "@prisma/client";
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { getSession } from "@/lib/auth";
-import { prisma } from "@/lib/prisma";
+import {
+	ADMIN_ROLES,
+	ensure,
+	isAdminOf,
+	lockAsset,
+	parseBody,
+	requireUser,
+	route,
+	serializable,
+} from "@/lib/api";
+import type { SessionUser } from "@/lib/auth";
+
+const notes = z.string().trim().max(500).optional();
 
 const decisionSchema = z.discriminatedUnion("action", [
 	z.object({ action: z.literal("APPROVE") }),
 	z.object({ action: z.literal("CONFIRM") }),
-	z.object({
-		action: z.literal("REJECT"),
-		notes: z.string().trim().max(500).optional(),
-	}),
+	z.object({ action: z.literal("REJECT"), notes }),
 	z.object({
 		action: z.literal("RETURN"),
 		condition: z.enum(["AVAILABLE", "IN_SERVICE", "DAMAGED"]),
-		notes: z.string().trim().max(500).optional(),
+		notes,
 	}),
 ]);
 
-export async function PATCH(
-	request: Request,
-	context: { params: Promise<{ id: string }> },
+type Decision = z.infer<typeof decisionSchema>;
+type Tx = Prisma.TransactionClient;
+
+async function findBorrowing(tx: Tx, id: string) {
+	const borrowing = await tx.borrowing.findUnique({
+		where: { id },
+		include: { asset: true, borrower: true },
+	});
+	ensure(borrowing, 404, "Pengajuan tidak ditemukan.");
+	return borrowing;
+}
+
+type Borrowing = Awaited<ReturnType<typeof findBorrowing>>;
+
+/**
+ * Pemilik aset menyetujui dan menerima pengembalian; Admin PT peminjam
+ * memberi ACC akhir. Pembatalan boleh oleh keduanya (Admin peminjam
+ * hanya
+ * untuk permintaan karyawannya).
+ */
+function isAllowed(
+	user: SessionUser,
+	action: Decision["action"],
+	borrowing: Borrowing,
 ) {
-	const user = await getSession();
-	if (!user)
-		return NextResponse.json(
-			{ message: "Belum login." },
-			{ status: 401 },
-		);
-	const parsed = decisionSchema.safeParse(
-		await request.json().catch(() => null),
+	const owner = isAdminOf(user, borrowing.asset.companyId);
+	const borrower = isAdminOf(user, borrowing.borrower.companyId);
+	if (action === "CONFIRM") return borrower;
+	if (action !== "REJECT" || owner) return owner;
+	const cancellable =
+		borrowing.requestId !== null ||
+		borrowing.status === BorrowStatus.OWNER_APPROVED;
+	return borrower && cancellable;
+}
+
+function record(
+	tx: Tx,
+	user: SessionUser,
+	borrowing: Borrowing,
+	entry: {
+		action: AssetAction;
+		newStatus: AssetStatus;
+		notes: string;
+	},
+) {
+	return tx.assetHistory.create({
+		data: {
+			assetId: borrowing.assetId,
+			actorId: user.id,
+			oldStatus: borrowing.asset.status,
+			...entry,
+		},
+	});
+}
+
+/** Pemilik setuju, tetapi PT peminjam belum memberi ACC. */
+async function reserve(tx: Tx, user: SessionUser, item: Borrowing) {
+	const reserved = await tx.borrowing.update({
+		where: { id: item.id },
+		data: {
+			status: BorrowStatus.OWNER_APPROVED,
+			approverId: user.id,
+		},
+	});
+	await record(tx, user, item, {
+		action: AssetAction.BORROW_APPROVED,
+		newStatus: AssetStatus.AVAILABLE,
+		notes: "Disetujui pemilik aset, menunggu ACC PT peminjam",
+	});
+	return reserved;
+}
+
+async function lend(tx: Tx, user: SessionUser, item: Borrowing) {
+	ensure(
+		item.borrower.active,
+		409,
+		"Akun peminjam sudah tidak aktif.",
 	);
-	if (!parsed.success) {
-		return NextResponse.json(
-			{
-				message: "Aksi peminjaman tidak valid.",
-				errors: parsed.error.flatten(),
-			},
-			{ status: 400 },
-		);
-	}
-	if (user.role === Role.EMPLOYEE || user.role === Role.MANAGEMENT) {
-		return NextResponse.json(
-			{
-				message:
-					"Anda tidak memiliki izin memutuskan peminjaman.",
-			},
-			{ status: 403 },
-		);
-	}
-
-	const { id } = await context.params;
-	try {
-		const result = await prisma.$transaction(
-			async(tx) => {
-				const borrowing = await tx.borrowing.findUnique({
-					where: { id },
-					include: { asset: true, borrower: true },
-				});
-				if (!borrowing)
-					throw new ActionError(
-						"Pengajuan tidak ditemukan.",
-						404,
-					);
-				const isSuper = user.role === Role.SUPER_ADMIN;
-				const isOwnerAdmin =
-					isSuper ||
-					borrowing.asset.companyId === user.companyId;
-				const isBorrowerAdmin =
-					isSuper ||
-					borrowing.borrower.companyId === user.companyId;
-				// Pemilik aset menyetujui dan menerima pengembalian; Admin PT peminjam memberi ACC akhir.
-				// Pembatalan boleh oleh keduanya (Admin peminjam hanya untuk permintaan karyawannya).
-				const allowed =
-					parsed.data.action === "CONFIRM"
-						? isBorrowerAdmin
-						: parsed.data.action === "REJECT"
-							? isOwnerAdmin ||
-								(isBorrowerAdmin &&
-									(borrowing.requestId !== null ||
-										borrowing.status ===
-											BorrowStatus.OWNER_APPROVED))
-							: isOwnerAdmin;
-				if (!allowed)
-					throw new ActionError(
-						"Anda tidak berwenang atas tindakan ini.",
-						403,
-					);
-
-				await tx.$queryRaw`SELECT "id" FROM "Asset" WHERE "id" = ${borrowing.assetId} FOR UPDATE`;
-				const fresh = await tx.borrowing.findUniqueOrThrow({
-					where: { id },
-					include: { asset: true, borrower: true },
-				});
-				if (
-					parsed.data.action === "APPROVE" ||
-					parsed.data.action === "CONFIRM"
-				) {
-					const expected =
-						parsed.data.action === "APPROVE"
-							? BorrowStatus.PENDING
-							: BorrowStatus.OWNER_APPROVED;
-					if (fresh.status !== expected)
-						throw new ActionError(
-							"Pengajuan ini sudah diproses.",
-							409,
-						);
-					if (fresh.asset.status !== AssetStatus.AVAILABLE)
-						throw new ActionError(
-							"Aset tidak lagi tersedia.",
-							409,
-						);
-
-					// Permintaan karyawan untuk aset PT lain: setelah pemilik setuju, masih menunggu ACC PT peminjam.
-					if (
-						parsed.data.action === "APPROVE" &&
-						fresh.requestId &&
-						fresh.borrower.companyId !==
-							fresh.asset.companyId
-					) {
-						const reserved = await tx.borrowing.update({
-							where: { id },
-							data: {
-								status: BorrowStatus.OWNER_APPROVED,
-								approverId: user.id,
-							},
-						});
-						await tx.assetHistory.create({
-							data: {
-								assetId: fresh.assetId,
-								actorId: user.id,
-								action: AssetAction.BORROW_APPROVED,
-								oldStatus: AssetStatus.AVAILABLE,
-								newStatus: AssetStatus.AVAILABLE,
-								notes: "Disetujui pemilik aset, menunggu ACC PT peminjam",
-							},
-						});
-						return reserved;
-					}
-					if (!fresh.borrower.active)
-						throw new ActionError(
-							"Akun peminjam sudah tidak aktif.",
-							409,
-						);
-
-					const updated = await tx.borrowing.update({
-						where: { id },
-						data: {
-							status: BorrowStatus.APPROVED,
-							approverId: user.id,
-							approvedAt: new Date(),
-						},
-					});
-					await tx.asset.update({
-						where: { id: fresh.assetId },
-						data: { status: AssetStatus.BORROWED },
-					});
-					await tx.assetHistory.create({
-						data: {
-							assetId: fresh.assetId,
-							actorId: user.id,
-							action: AssetAction.BORROW_APPROVED,
-							oldStatus: AssetStatus.AVAILABLE,
-							newStatus: AssetStatus.BORROWED,
-							notes: `Dipinjamkan kepada ${fresh.borrower.name} sampai ${fresh.dueAt.toLocaleDateString("id-ID")}`,
-						},
-					});
-					return updated;
-				}
-
-				if (parsed.data.action === "REJECT") {
-					if (
-						fresh.status !== BorrowStatus.PENDING &&
-						fresh.status !== BorrowStatus.OWNER_APPROVED
-					) {
-						throw new ActionError(
-							"Hanya pengajuan yang menunggu dapat ditolak.",
-							409,
-						);
-					}
-					const updated = await tx.borrowing.update({
-						where: { id },
-						data: {
-							status: BorrowStatus.REJECTED,
-							approverId: user.id,
-							approvedAt: new Date(),
-						},
-					});
-					await tx.assetHistory.create({
-						data: {
-							assetId: fresh.assetId,
-							actorId: user.id,
-							action: AssetAction.BORROW_REJECTED,
-							oldStatus: fresh.asset.status,
-							newStatus: fresh.asset.status,
-							notes:
-								parsed.data.notes ||
-								"Pengajuan ditolak",
-						},
-					});
-					return updated;
-				}
-
-				if (
-					fresh.status !== BorrowStatus.APPROVED &&
-					fresh.status !== BorrowStatus.OVERDUE
-				) {
-					throw new ActionError(
-						"Peminjaman ini tidak dalam status aktif.",
-						409,
-					);
-				}
-				const newStatus =
-					parsed.data.condition === "AVAILABLE"
-						? AssetStatus.AVAILABLE
-						: parsed.data.condition === "IN_SERVICE"
-							? AssetStatus.IN_SERVICE
-							: AssetStatus.DAMAGED;
-				const updated = await tx.borrowing.update({
-					where: { id },
-					data: {
-						status: BorrowStatus.RETURNED,
-						returnedAt: new Date(),
-						returnNotes: parsed.data.notes || null,
-					},
-				});
-				await tx.asset.update({
-					where: { id: fresh.assetId },
-					data: { status: newStatus },
-				});
-				await tx.assetHistory.create({
-					data: {
-						assetId: fresh.assetId,
-						actorId: user.id,
-						action: AssetAction.BORROW_RETURNED,
-						oldStatus: fresh.asset.status,
-						newStatus,
-						notes:
-							parsed.data.notes ||
-							`Dikembalikan: ${parsed.data.condition}`,
-					},
-				});
-				return updated;
-			},
-			{
-				isolationLevel:
-					Prisma.TransactionIsolationLevel.Serializable,
-			},
-		);
-		return NextResponse.json({ borrowing: result });
-	} catch (error) {
-		if (error instanceof ActionError)
-			return NextResponse.json(
-				{ message: error.message },
-				{ status: error.status },
-			);
-		if (
-			error instanceof Prisma.PrismaClientKnownRequestError &&
-			error.code === "P2034"
-		) {
-			return NextResponse.json(
-				{ message: "Data sedang diproses. Silakan coba lagi." },
-				{ status: 409 },
-			);
-		}
-		throw error;
-	}
+	const updated = await tx.borrowing.update({
+		where: { id: item.id },
+		data: {
+			status: BorrowStatus.APPROVED,
+			approverId: user.id,
+			approvedAt: new Date(),
+		},
+	});
+	await tx.asset.update({
+		where: { id: item.assetId },
+		data: { status: AssetStatus.BORROWED },
+	});
+	const due = item.dueAt.toLocaleDateString("id-ID");
+	await record(tx, user, item, {
+		action: AssetAction.BORROW_APPROVED,
+		newStatus: AssetStatus.BORROWED,
+		notes: `Dipinjamkan kepada ${item.borrower.name} sampai ${due}`,
+	});
+	return updated;
 }
 
-class ActionError extends Error {
-	constructor(
-		message: string,
-		public readonly status: number,
-	) {
-		super(message);
-	}
+function approve(
+	tx: Tx,
+	user: SessionUser,
+	item: Borrowing,
+	action: "APPROVE" | "CONFIRM",
+) {
+	const approving = action === "APPROVE";
+	const expected = approving
+		? BorrowStatus.PENDING
+		: BorrowStatus.OWNER_APPROVED;
+	ensure(
+		item.status === expected,
+		409,
+		"Pengajuan ini sudah diproses.",
+	);
+	ensure(
+		item.asset.status === AssetStatus.AVAILABLE,
+		409,
+		"Aset tidak lagi tersedia.",
+	);
+	const needsConfirm =
+		approving &&
+		item.requestId &&
+		item.borrower.companyId !== item.asset.companyId;
+	return needsConfirm
+		? reserve(tx, user, item)
+		: lend(tx, user, item);
 }
+
+async function reject(
+	tx: Tx,
+	user: SessionUser,
+	item: Borrowing,
+	reason: string | undefined,
+) {
+	const waiting: BorrowStatus[] = [
+		BorrowStatus.PENDING,
+		BorrowStatus.OWNER_APPROVED,
+	];
+	ensure(
+		waiting.includes(item.status),
+		409,
+		"Hanya pengajuan yang menunggu dapat ditolak.",
+	);
+	const updated = await tx.borrowing.update({
+		where: { id: item.id },
+		data: {
+			status: BorrowStatus.REJECTED,
+			approverId: user.id,
+			approvedAt: new Date(),
+		},
+	});
+	await record(tx, user, item, {
+		action: AssetAction.BORROW_REJECTED,
+		newStatus: item.asset.status,
+		notes: reason || "Pengajuan ditolak",
+	});
+	return updated;
+}
+
+async function giveBack(
+	tx: Tx,
+	user: SessionUser,
+	item: Borrowing,
+	input: Extract<Decision, { action: "RETURN" }>,
+) {
+	const running: BorrowStatus[] = [
+		BorrowStatus.APPROVED,
+		BorrowStatus.OVERDUE,
+	];
+	ensure(
+		running.includes(item.status),
+		409,
+		"Peminjaman ini tidak dalam status aktif.",
+	);
+	const updated = await tx.borrowing.update({
+		where: { id: item.id },
+		data: {
+			status: BorrowStatus.RETURNED,
+			returnedAt: new Date(),
+			returnNotes: input.notes || null,
+		},
+	});
+	await tx.asset.update({
+		where: { id: item.assetId },
+		data: { status: input.condition },
+	});
+	await record(tx, user, item, {
+		action: AssetAction.BORROW_RETURNED,
+		newStatus: input.condition,
+		notes: input.notes || `Dikembalikan: ${input.condition}`,
+	});
+	return updated;
+}
+
+function applyDecision(
+	tx: Tx,
+	user: SessionUser,
+	item: Borrowing,
+	input: Decision,
+) {
+	if (input.action === "REJECT") {
+		return reject(tx, user, item, input.notes);
+	}
+	if (input.action === "RETURN") {
+		return giveBack(tx, user, item, input);
+	}
+	return approve(tx, user, item, input.action);
+}
+
+function decide(user: SessionUser, id: string, input: Decision) {
+	return serializable(async(tx) => {
+		const borrowing = await findBorrowing(tx, id);
+		ensure(
+			isAllowed(user, input.action, borrowing),
+			403,
+			"Anda tidak berwenang atas tindakan ini.",
+		);
+		await lockAsset(tx, borrowing.assetId);
+		const fresh = await findBorrowing(tx, id);
+		return applyDecision(tx, user, fresh, input);
+	});
+}
+
+export const PATCH = route(
+	async(
+		request: Request,
+		context: { params: Promise<{ id: string }> },
+	) => {
+		const user = await requireUser();
+		const input = await parseBody(
+			request,
+			decisionSchema,
+			"Aksi peminjaman tidak valid.",
+		);
+		ensure(
+			ADMIN_ROLES.includes(user.role),
+			403,
+			"Anda tidak memiliki izin memutuskan peminjaman.",
+		);
+		const { id } = await context.params;
+		const borrowing = await decide(user, id, input);
+		return NextResponse.json({ borrowing });
+	},
+	{ busy: "Data sedang diproses. Silakan coba lagi." },
+);

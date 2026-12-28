@@ -4,7 +4,8 @@ const nextConfig: NextConfig = {
 	output: "standalone",
 	cacheComponents: true,
 	partialPrefetching: true,
-	// Ditanam saat build supaya UI tahu mode demo; API membaca DEMO_MODE saat runtime.
+	// Ditanam saat build supaya UI tahu mode demo.
+	// API membaca DEMO_MODE saat runtime.
 	env: {
 		NEXT_PUBLIC_DEMO_MODE:
 			process.env.DEMO_MODE === "true" ? "true" : "false",
@@ -22,7 +23,11 @@ const nextConfig: NextConfig = {
 					{ key: "X-Frame-Options", value: "DENY" },
 					{
 						key: "Permissions-Policy",
-						value: "camera=(), microphone=(), geolocation=()",
+						value: [
+							"camera=()",
+							"microphone=()",
+							"geolocation=()",
+						].join(", "),
 					},
 				],
 			},

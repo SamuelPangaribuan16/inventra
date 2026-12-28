@@ -1,12 +1,20 @@
 import { AssetAction, AssetStatus, Prisma, Role } from "@prisma/client";
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { getSession } from "@/lib/auth";
+import {
+	ensure,
+	isAdminOf,
+	lockAsset,
+	parseBody,
+	requireUser,
+	route,
+	serializable,
+} from "@/lib/api";
+import type { SessionUser } from "@/lib/auth";
 import {
 	ACTIVE_REQUEST_STATUSES,
 	OPEN_BORROW_STATUSES,
 } from "@/lib/borrowing";
-import { prisma } from "@/lib/prisma";
 
 const actionSchema = z.discriminatedUnion("action", [
 	z.object({
@@ -19,176 +27,149 @@ const actionSchema = z.discriminatedUnion("action", [
 	}),
 ]);
 
-export async function PATCH(
-	request: Request,
-	context: { params: Promise<{ id: string }> },
+type Input = z.infer<typeof actionSchema>;
+type Tx = Prisma.TransactionClient;
+
+async function findRequest(tx: Tx, id: string) {
+	await tx.$queryRaw`
+		SELECT "id" FROM "AssetRequest" WHERE "id" = ${id} FOR UPDATE`;
+	const item = await tx.assetRequest.findUnique({
+		where: { id },
+		include: {
+			requester: true,
+			borrowings: {
+				where: { status: { in: ACTIVE_REQUEST_STATUSES } },
+			},
+		},
+	});
+	ensure(item, 404, "Permintaan tidak ditemukan.");
+	return item;
+}
+
+type Item = Awaited<ReturnType<typeof findRequest>>;
+
+async function close(
+	tx: Tx,
+	user: SessionUser,
+	item: Item,
+	reason: string | undefined,
 ) {
-	const user = await getSession();
-	if (!user)
-		return NextResponse.json(
-			{ message: "Belum login." },
-			{ status: 401 },
-		);
-	if (user.role === Role.MANAGEMENT)
-		return NextResponse.json(
-			{ message: "Manajemen hanya memiliki akses baca." },
-			{ status: 403 },
-		);
-	const parsed = actionSchema.safeParse(
-		await request.json().catch(() => null),
+	const own = item.requesterId === user.id;
+	const fallback = own ? "Dibatalkan pemohon" : "Ditolak Admin PT";
+	await tx.assetRequest.update({
+		where: { id: item.id },
+		data: { closedAt: new Date(), closeReason: reason || fallback },
+	});
+}
+
+async function findAvailable(tx: Tx, assetId: string) {
+	await lockAsset(tx, assetId);
+	const asset = await tx.asset.findUnique({
+		where: { id: assetId },
+		include: {
+			company: true,
+			borrowings: {
+				where: { status: { in: OPEN_BORROW_STATUSES } },
+			},
+		},
+	});
+	ensure(asset, 404, "Aset tidak ditemukan.");
+	ensure(asset.company.active, 409, "PT pemilik aset tidak aktif.");
+	const free =
+		asset.status === AssetStatus.AVAILABLE &&
+		asset.borrowings.length === 0;
+	ensure(free, 409, "Aset tidak tersedia.");
+	return asset;
+}
+
+async function source(
+	tx: Tx,
+	user: SessionUser,
+	item: Item,
+	assetId: string,
+) {
+	ensure(
+		item.requester.active,
+		409,
+		"Akun pemohon sudah tidak aktif.",
 	);
-	if (!parsed.success)
-		return NextResponse.json(
-			{ message: "Aksi tidak valid." },
-			{ status: 400 },
-		);
-	const { id } = await context.params;
+	ensure(
+		item.dueAt > new Date(),
+		409,
+		"Tenggat permintaan sudah lewat.",
+	);
+	const asset = await findAvailable(tx, assetId);
+	// Aset PT sendiri tidak perlu persetujuan PT lain.
+	const ownAsset = asset.companyId === item.requester.companyId;
+	await tx.borrowing.create({
+		data: {
+			assetId: asset.id,
+			borrowerId: item.requesterId,
+			requestId: item.id,
+			dueAt: item.dueAt,
+			purpose: item.purpose,
+			status: ownAsset ? "OWNER_APPROVED" : "PENDING",
+		},
+	});
+	const who = item.requester.name;
+	await tx.assetHistory.create({
+		data: {
+			assetId: asset.id,
+			actorId: user.id,
+			action: AssetAction.BORROW_REQUESTED,
+			oldStatus: asset.status,
+			newStatus: asset.status,
+			notes: `Diajukan untuk ${who}: ${item.purpose}`,
+		},
+	});
+}
 
-	try {
-		await prisma.$transaction(
-			async(tx) => {
-				await tx.$queryRaw`SELECT "id" FROM "AssetRequest" WHERE "id" = ${id} FOR UPDATE`;
-				const item = await tx.assetRequest.findUnique({
-					where: { id },
-					include: {
-						requester: true,
-						borrowings: {
-							where: {
-								status: { in: ACTIVE_REQUEST_STATUSES },
-							},
-						},
-					},
-				});
-				if (!item)
-					throw new RequestError(
-						"Permintaan tidak ditemukan.",
-						404,
-					);
-				const isAdmin =
-					user.role === Role.SUPER_ADMIN ||
-					(user.role === Role.ADMIN_PT &&
-						item.requester.companyId === user.companyId);
-				const isOwn =
-					parsed.data.action === "CLOSE" &&
-					item.requesterId === user.id;
-				if (!isAdmin && !isOwn)
-					throw new RequestError(
-						"Anda tidak berwenang atas permintaan ini.",
-						403,
-					);
-				if (item.closedAt || item.borrowings.length > 0)
-					throw new RequestError(
-						"Permintaan ini sudah diproses.",
-						409,
-					);
+function ensureMayAct(user: SessionUser, item: Item, input: Input) {
+	const own =
+		input.action === "CLOSE" && item.requesterId === user.id;
+	ensure(
+		own || isAdminOf(user, item.requester.companyId),
+		403,
+		"Anda tidak berwenang atas permintaan ini.",
+	);
+	ensure(
+		!item.closedAt && item.borrowings.length === 0,
+		409,
+		"Permintaan ini sudah diproses.",
+	);
+}
 
-				if (parsed.data.action === "CLOSE") {
-					await tx.assetRequest.update({
-						where: { id },
-						data: {
-							closedAt: new Date(),
-							closeReason:
-								parsed.data.reason ||
-								(isOwn
-									? "Dibatalkan pemohon"
-									: "Ditolak Admin PT"),
-						},
-					});
-					return;
-				}
-
-				if (!item.requester.active)
-					throw new RequestError(
-						"Akun pemohon sudah tidak aktif.",
-						409,
-					);
-				if (item.dueAt <= new Date())
-					throw new RequestError(
-						"Tenggat permintaan sudah lewat.",
-						409,
-					);
-				await tx.$queryRaw`SELECT "id" FROM "Asset" WHERE "id" = ${parsed.data.assetId} FOR UPDATE`;
-				const asset = await tx.asset.findUnique({
-					where: { id: parsed.data.assetId },
-					include: {
-						company: true,
-						borrowings: {
-							where: {
-								status: { in: OPEN_BORROW_STATUSES },
-							},
-						},
-					},
-				});
-				if (!asset)
-					throw new RequestError(
-						"Aset tidak ditemukan.",
-						404,
-					);
-				if (!asset.company.active)
-					throw new RequestError(
-						"PT pemilik aset tidak aktif.",
-						409,
-					);
-				if (
-					asset.status !== AssetStatus.AVAILABLE ||
-					asset.borrowings.length > 0
-				) {
-					throw new RequestError("Aset tidak tersedia.", 409);
-				}
-				// Aset PT sendiri tidak perlu persetujuan PT lain, langsung menunggu ACC.
-				const ownAsset =
-					asset.companyId === item.requester.companyId;
-				await tx.borrowing.create({
-					data: {
-						assetId: asset.id,
-						borrowerId: item.requesterId,
-						requestId: item.id,
-						dueAt: item.dueAt,
-						purpose: item.purpose,
-						status: ownAsset ? "OWNER_APPROVED" : "PENDING",
-					},
-				});
-				await tx.assetHistory.create({
-					data: {
-						assetId: asset.id,
-						actorId: user.id,
-						action: AssetAction.BORROW_REQUESTED,
-						oldStatus: asset.status,
-						newStatus: asset.status,
-						notes: `Diajukan untuk ${item.requester.name}: ${item.purpose}`,
-					},
-				});
-			},
-			{
-				isolationLevel:
-					Prisma.TransactionIsolationLevel.Serializable,
-			},
-		);
-		return NextResponse.json({ ok: true });
-	} catch (error) {
-		if (error instanceof RequestError)
-			return NextResponse.json(
-				{ message: error.message },
-				{ status: error.status },
-			);
-		if (
-			error instanceof Prisma.PrismaClientKnownRequestError &&
-			error.code === "P2034"
-		) {
-			return NextResponse.json(
-				{ message: "Data sedang diproses. Silakan coba lagi." },
-				{ status: 409 },
-			);
+function handle(user: SessionUser, id: string, input: Input) {
+	return serializable(async(tx) => {
+		const item = await findRequest(tx, id);
+		ensureMayAct(user, item, input);
+		if (input.action === "CLOSE") {
+			return close(tx, user, item, input.reason);
 		}
-		throw error;
-	}
+		return source(tx, user, item, input.assetId);
+	});
 }
 
-class RequestError extends Error {
-	constructor(
-		message: string,
-		public readonly status: number,
-	) {
-		super(message);
-	}
-}
+export const PATCH = route(
+	async(
+		request: Request,
+		context: { params: Promise<{ id: string }> },
+	) => {
+		const user = await requireUser();
+		ensure(
+			user.role !== Role.MANAGEMENT,
+			403,
+			"Manajemen hanya memiliki akses baca.",
+		);
+		const input = await parseBody(
+			request,
+			actionSchema,
+			"Aksi tidak valid.",
+			false,
+		);
+		const { id } = await context.params;
+		await handle(user, id, input);
+		return NextResponse.json({ ok: true });
+	},
+	{ busy: "Data sedang diproses. Silakan coba lagi." },
+);

@@ -1,227 +1,217 @@
 import { AssetAction, AssetStatus, Prisma, Role } from "@prisma/client";
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { getSession } from "@/lib/auth";
-import { prisma } from "@/lib/prisma";
+import {
+	ADMIN_ROLES,
+	canReachCompany,
+	ensure,
+	lockAsset,
+	parseBody,
+	requireUser,
+	route,
+	serializable,
+} from "@/lib/api";
+import type { SessionUser } from "@/lib/auth";
+
+const notes = z.string().trim().max(500).optional();
 
 const actionSchema = z.discriminatedUnion("action", [
 	z.object({
 		action: z.literal("ASSIGN"),
 		userId: z.string().min(1),
-		notes: z.string().trim().max(500).optional(),
+		notes,
 	}),
-	z.object({
-		action: z.literal("RELEASE"),
-		notes: z.string().trim().max(500).optional(),
-	}),
-	z.object({
-		action: z.literal("MARK_AVAILABLE"),
-		notes: z.string().trim().max(500).optional(),
-	}),
+	z.object({ action: z.literal("RELEASE"), notes }),
+	z.object({ action: z.literal("MARK_AVAILABLE"), notes }),
 	z.object({
 		action: z.literal("SET_STATUS"),
 		status: z.enum(["IN_SERVICE", "DAMAGED", "RETIRED"]),
-		notes: z.string().trim().max(500).optional(),
+		notes,
 	}),
 ]);
 
-export async function POST(
-	request: Request,
-	context: { params: Promise<{ id: string }> },
-) {
-	const user = await getSession();
-	if (!user)
-		return NextResponse.json(
-			{ message: "Belum login." },
-			{ status: 401 },
-		);
-	if (user.role !== Role.SUPER_ADMIN && user.role !== Role.ADMIN_PT) {
-		return NextResponse.json(
-			{
-				message:
-					"Anda tidak memiliki izin mengubah status aset.",
-			},
-			{ status: 403 },
-		);
-	}
-	const parsed = actionSchema.safeParse(
-		await request.json().catch(() => null),
+type Input = z.infer<typeof actionSchema>;
+type Tx = Prisma.TransactionClient;
+type Step = {
+	status: AssetStatus;
+	action: AssetAction;
+	note: string | null;
+};
+
+function findAsset(tx: Tx, id: string) {
+	return tx.asset.findUnique({
+		where: { id },
+		include: { holding: { include: { user: true } } },
+	});
+}
+
+type Current = NonNullable<Awaited<ReturnType<typeof findAsset>>>;
+
+async function endHolding(tx: Tx, assetId: string) {
+	await tx.assetHolding.update({
+		where: { assetId },
+		data: { endedAt: new Date() },
+	});
+	await tx.assetHolding.delete({ where: { assetId } });
+}
+
+async function findHolder(tx: Tx, userId: string, companyId: string) {
+	const target = await tx.user.findUnique({ where: { id: userId } });
+	const outsiders: Role[] = [Role.MANAGEMENT, Role.SUPER_ADMIN];
+	ensure(
+		target &&
+			target.companyId === companyId &&
+			!outsiders.includes(target.role),
+		400,
+		"Pemegang harus pengguna dari PT pemilik aset.",
 	);
-	if (!parsed.success)
-		return NextResponse.json(
-			{
-				message: "Aksi tidak valid.",
-				errors: parsed.error.flatten(),
-			},
-			{ status: 400 },
-		);
-	const { id } = await context.params;
-	try {
-		const asset = await prisma.$transaction(
-			async(tx) => {
-				await tx.$queryRaw`SELECT "id" FROM "Asset" WHERE "id" = ${id} FOR UPDATE`;
-				const current = await tx.asset.findUnique({
-					where: { id },
-					include: { holding: { include: { user: true } } },
-				});
-				if (!current)
-					throw new ActionError("Aset tidak ditemukan.", 404);
-				if (
-					user.role === Role.ADMIN_PT &&
-					current.companyId !== user.companyId
-				) {
-					throw new ActionError(
-						"Admin PT hanya dapat mengelola aset PT-nya.",
-						403,
-					);
-				}
+	return target;
+}
 
-				let nextStatus: AssetStatus;
-				let action: AssetAction;
-				if (parsed.data.action === "ASSIGN") {
-					if (current.status !== AssetStatus.AVAILABLE)
-						throw new ActionError(
-							"Hanya aset tersedia yang dapat diserahkan.",
-							409,
-						);
-					const reserved = await tx.borrowing.findFirst({
-						where: {
-							assetId: id,
-							status: "OWNER_APPROVED",
-						},
-					});
-					if (reserved)
-						throw new ActionError(
-							"Aset sudah disetujui untuk dipinjamkan. Batalkan dulu di menu Peminjaman.",
-							409,
-						);
-					const target = await tx.user.findUnique({
-						where: { id: parsed.data.userId },
-					});
-					if (
-						!target ||
-						target.companyId !== current.companyId ||
-						target.role === Role.MANAGEMENT ||
-						target.role === Role.SUPER_ADMIN
-					) {
-						throw new ActionError(
-							"Pemegang harus pengguna dari PT pemilik aset.",
-							400,
-						);
-					}
-					await tx.assetHolding.create({
-						data: { assetId: id, userId: target.id },
-					});
-					nextStatus = AssetStatus.ASSIGNED;
-					action = AssetAction.ASSIGNED;
-				} else if (parsed.data.action === "RELEASE") {
-					if (
-						current.status !== AssetStatus.ASSIGNED ||
-						!current.holding
-					)
-						throw new ActionError(
-							"Aset ini tidak sedang diserahkan tetap.",
-							409,
-						);
-					await tx.assetHolding.update({
-						where: { assetId: id },
-						data: { endedAt: new Date() },
-					});
-					await tx.assetHolding.delete({
-						where: { assetId: id },
-					});
-					nextStatus = AssetStatus.AVAILABLE;
-					action = AssetAction.RETURNED;
-				} else if (parsed.data.action === "MARK_AVAILABLE") {
-					if (
-						current.status !== AssetStatus.IN_SERVICE &&
-						current.status !== AssetStatus.DAMAGED
-					) {
-						throw new ActionError(
-							"Hanya aset servis atau rusak yang dapat ditandai tersedia.",
-							409,
-						);
-					}
-					nextStatus = AssetStatus.AVAILABLE;
-					action = AssetAction.RETURNED;
-				} else {
-					if (current.status === AssetStatus.BORROWED)
-						throw new ActionError(
-							"Peminjaman aktif harus diselesaikan melalui alur pengembalian.",
-							409,
-						);
-					if (current.holding) {
-						await tx.assetHolding.update({
-							where: { assetId: id },
-							data: { endedAt: new Date() },
-						});
-						await tx.assetHolding.delete({
-							where: { assetId: id },
-						});
-					}
-					nextStatus = parsed.data.status;
-					action =
-						nextStatus === AssetStatus.DAMAGED
-							? AssetAction.DAMAGED
-							: nextStatus === AssetStatus.IN_SERVICE
-								? AssetAction.SERVICED
-								: AssetAction.RETIRED;
-				}
-				const updated = await tx.asset.update({
-					where: { id },
-					data: { status: nextStatus },
-				});
-				await tx.assetHistory.create({
-					data: {
-						assetId: id,
-						actorId: user.id,
-						action,
-						oldStatus: current.status,
-						newStatus: nextStatus,
-						notes:
-							parsed.data.notes ||
-							(parsed.data.action === "ASSIGN"
-								? `Diserahkan kepada ${(await tx.user.findUniqueOrThrow({ where: { id: parsed.data.userId } })).name}`
-								: parsed.data.action === "RELEASE"
-									? `Dikembalikan oleh ${current.holding?.user.name ?? "pemegang"}`
-									: parsed.data.action ===
-										  "MARK_AVAILABLE"
-										? "Aset selesai diperbaiki dan tersedia kembali"
-										: null),
-					},
-				});
-				return updated;
-			},
-			{
-				isolationLevel:
-					Prisma.TransactionIsolationLevel.Serializable,
-			},
+async function assign(
+	tx: Tx,
+	current: Current,
+	userId: string,
+): Promise<Step> {
+	ensure(
+		current.status === AssetStatus.AVAILABLE,
+		409,
+		"Hanya aset tersedia yang dapat diserahkan.",
+	);
+	const reserved = await tx.borrowing.findFirst({
+		where: { assetId: current.id, status: "OWNER_APPROVED" },
+	});
+	ensure(
+		!reserved,
+		409,
+		"Aset sudah disetujui untuk dipinjamkan. " +
+			"Batalkan dulu di menu Peminjaman.",
+	);
+	const target = await findHolder(tx, userId, current.companyId);
+	await tx.assetHolding.create({
+		data: { assetId: current.id, userId: target.id },
+	});
+	return {
+		status: AssetStatus.ASSIGNED,
+		action: AssetAction.ASSIGNED,
+		note: `Diserahkan kepada ${target.name}`,
+	};
+}
+
+async function release(tx: Tx, current: Current): Promise<Step> {
+	ensure(
+		current.status === AssetStatus.ASSIGNED && current.holding,
+		409,
+		"Aset ini tidak sedang diserahkan tetap.",
+	);
+	await endHolding(tx, current.id);
+	const holder = current.holding.user.name;
+	return {
+		status: AssetStatus.AVAILABLE,
+		action: AssetAction.RETURNED,
+		note: `Dikembalikan oleh ${holder}`,
+	};
+}
+
+function markAvailable(current: Current): Step {
+	const repairable: AssetStatus[] = [
+		AssetStatus.IN_SERVICE,
+		AssetStatus.DAMAGED,
+	];
+	ensure(
+		repairable.includes(current.status),
+		409,
+		"Hanya aset servis atau rusak yang dapat ditandai tersedia.",
+	);
+	return {
+		status: AssetStatus.AVAILABLE,
+		action: AssetAction.RETURNED,
+		note: "Aset selesai diperbaiki dan tersedia kembali",
+	};
+}
+
+const STATUS_ACTIONS = {
+	DAMAGED: AssetAction.DAMAGED,
+	IN_SERVICE: AssetAction.SERVICED,
+	RETIRED: AssetAction.RETIRED,
+};
+
+async function setStatus(
+	tx: Tx,
+	current: Current,
+	status: keyof typeof STATUS_ACTIONS,
+): Promise<Step> {
+	ensure(
+		current.status !== AssetStatus.BORROWED,
+		409,
+		"Peminjaman aktif harus diselesaikan " +
+			"melalui alur pengembalian.",
+	);
+	if (current.holding) await endHolding(tx, current.id);
+	return { status, action: STATUS_ACTIONS[status], note: null };
+}
+
+async function applyAction(tx: Tx, current: Current, input: Input) {
+	switch (input.action) {
+	case "ASSIGN":
+		return assign(tx, current, input.userId);
+	case "RELEASE":
+		return release(tx, current);
+	case "MARK_AVAILABLE":
+		return markAvailable(current);
+	default:
+		return setStatus(tx, current, input.status);
+	}
+}
+
+async function runAction(user: SessionUser, id: string, input: Input) {
+	return serializable(async(tx) => {
+		await lockAsset(tx, id);
+		const current = await findAsset(tx, id);
+		ensure(current, 404, "Aset tidak ditemukan.");
+		ensure(
+			canReachCompany(user, current.companyId),
+			403,
+			"Admin PT hanya dapat mengelola aset PT-nya.",
 		);
+		const step = await applyAction(tx, current, input);
+		const updated = await tx.asset.update({
+			where: { id },
+			data: { status: step.status },
+		});
+		await tx.assetHistory.create({
+			data: {
+				assetId: id,
+				actorId: user.id,
+				action: step.action,
+				oldStatus: current.status,
+				newStatus: step.status,
+				notes: input.notes || step.note,
+			},
+		});
+		return updated;
+	});
+}
+
+export const POST = route(
+	async(
+		request: Request,
+		context: { params: Promise<{ id: string }> },
+	) => {
+		const user = await requireUser();
+		ensure(
+			ADMIN_ROLES.includes(user.role),
+			403,
+			"Anda tidak memiliki izin mengubah status aset.",
+		);
+		const input = await parseBody(
+			request,
+			actionSchema,
+			"Aksi tidak valid.",
+		);
+		const { id } = await context.params;
+		const asset = await runAction(user, id, input);
 		return NextResponse.json({ asset });
-	} catch (error) {
-		if (error instanceof ActionError)
-			return NextResponse.json(
-				{ message: error.message },
-				{ status: error.status },
-			);
-		if (
-			error instanceof Prisma.PrismaClientKnownRequestError &&
-			error.code === "P2034"
-		) {
-			return NextResponse.json(
-				{ message: "Aset sedang diproses. Silakan coba lagi." },
-				{ status: 409 },
-			);
-		}
-		throw error;
-	}
-}
-
-class ActionError extends Error {
-	constructor(
-		message: string,
-		public readonly status: number,
-	) {
-		super(message);
-	}
-}
+	},
+	{ busy: "Aset sedang diproses. Silakan coba lagi." },
+);

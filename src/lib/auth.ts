@@ -15,7 +15,10 @@ export type SessionUser = {
 
 const SESSION_SECONDS = 60 * 60 * 8;
 
-/** Hash bcrypt tetap, dipakai agar waktu respons login sama untuk email yang tidak terdaftar. */
+/**
+ * Hash bcrypt tetap, dipakai agar waktu respons login sama untuk
+ * email yang tidak terdaftar.
+ */
 export const DUMMY_PASSWORD_HASH =
 	"$2b$12$8bO2/JZrmeqGX.HHmTdeYeEUIj4js2ayXd8d73jmj9oUdZ0gTmrfi";
 
@@ -29,7 +32,10 @@ function getSecret() {
 	return new TextEncoder().encode(value);
 }
 
-/** Sidik jari hash password: berubah saat password diganti sehingga sesi lama otomatis tidak berlaku. */
+/**
+ * Sidik jari hash password: berubah saat password diganti sehingga
+ * sesi lama otomatis tidak berlaku.
+ */
 function passwordFingerprint(passwordHash: string) {
 	return createHash("sha256")
 		.update(passwordHash)
@@ -61,8 +67,10 @@ export function setSessionCookie(
 }
 
 /**
- * Sesi valid hanya jika tanda tangan benar, akun masih ada dan aktif, dan password belum berubah.
- * Peran dan PT selalu diambil dari database (bukan dari token), jadi perubahan hak akses langsung berlaku.
+ * Sesi valid hanya jika tanda tangan benar, akun masih ada dan
+ * aktif, dan password belum berubah.
+ * Peran dan PT selalu diambil dari database (bukan dari token), jadi
+ * perubahan hak akses langsung berlaku.
  */
 export async function getSession(): Promise<SessionUser | null> {
 	const token = (await cookies()).get("inventra_session")?.value;

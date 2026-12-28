@@ -1,8 +1,15 @@
 import bcrypt from "bcryptjs";
-import { Prisma, Role } from "@prisma/client";
+import { Role } from "@prisma/client";
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { getSession } from "@/lib/auth";
+import {
+	ADMIN_ROLES,
+	ensure,
+	parseBody,
+	requireUser,
+	route,
+} from "@/lib/api";
+import { getSession, type SessionUser } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { demoForbidden, isDemoMode } from "@/lib/demo";
 
@@ -49,99 +56,73 @@ export async function GET() {
 	return NextResponse.json({ users });
 }
 
-export async function POST(request: Request) {
-	const actor = await getSession();
-	if (!actor)
-		return NextResponse.json(
-			{ message: "Belum login." },
-			{ status: 401 },
-		);
-	if (
-		actor.role !== Role.SUPER_ADMIN &&
-		actor.role !== Role.ADMIN_PT
-	) {
-		return NextResponse.json(
-			{ message: "Tidak memiliki izin membuat pengguna." },
-			{ status: 403 },
-		);
-	}
-	if (isDemoMode()) return demoForbidden();
-	const parsed = userSchema.safeParse(
-		await request.json().catch(() => null),
+type NewUser = z.infer<typeof userSchema>;
+
+/** Admin PT selalu membuat Karyawan di PT-nya sendiri. */
+function companyForNewUser(actor: SessionUser, data: NewUser) {
+	const isPtAdmin = actor.role === Role.ADMIN_PT;
+	const companyId = isPtAdmin ? actor.companyId : data.companyId;
+	ensure(
+		!isPtAdmin || data.role === Role.EMPLOYEE,
+		403,
+		"Admin PT hanya dapat membuat akun karyawan.",
 	);
-	if (!parsed.success)
-		return NextResponse.json(
-			{
-				message: "Data pengguna tidak valid.",
-				errors: parsed.error.flatten(),
-			},
-			{ status: 400 },
-		);
-
-	const companyId =
-		actor.role === Role.ADMIN_PT
-			? actor.companyId
-			: parsed.data.companyId;
-	if (
-		actor.role === Role.ADMIN_PT &&
-		parsed.data.role !== Role.EMPLOYEE
-	) {
-		return NextResponse.json(
-			{ message: "Admin PT hanya dapat membuat akun karyawan." },
-			{ status: 403 },
-		);
-	}
-	if (parsed.data.role !== Role.SUPER_ADMIN && !companyId) {
-		return NextResponse.json(
-			{ message: "PT wajib dipilih untuk peran ini." },
-			{ status: 400 },
-		);
-	}
-	if (companyId) {
-		const company = await prisma.company.findUnique({
-			where: { id: companyId },
-		});
-		if (!company?.active)
-			return NextResponse.json(
-				{ message: "PT tidak ditemukan atau tidak aktif." },
-				{ status: 404 },
-			);
-	}
-
-	try {
-		const created = await prisma.user.create({
-			data: {
-				name: parsed.data.name,
-				email: parsed.data.email,
-				passwordHash: await bcrypt.hash(
-					parsed.data.password,
-					12,
-				),
-				role: parsed.data.role,
-				companyId:
-					parsed.data.role === Role.SUPER_ADMIN
-						? null
-						: companyId,
-			},
-			select: {
-				id: true,
-				name: true,
-				email: true,
-				role: true,
-				companyId: true,
-			},
-		});
-		return NextResponse.json({ user: created }, { status: 201 });
-	} catch (error) {
-		if (
-			error instanceof Prisma.PrismaClientKnownRequestError &&
-			error.code === "P2002"
-		) {
-			return NextResponse.json(
-				{ message: "Email sudah digunakan." },
-				{ status: 409 },
-			);
-		}
-		throw error;
-	}
+	ensure(
+		data.role === Role.SUPER_ADMIN || companyId,
+		400,
+		"PT wajib dipilih untuk peran ini.",
+	);
+	return companyId;
 }
+
+async function ensureActiveCompany(id: string | null | undefined) {
+	if (!id) return;
+	const company = await prisma.company.findUnique({ where: { id } });
+	ensure(
+		company?.active,
+		404,
+		"PT tidak ditemukan atau tidak aktif.",
+	);
+}
+
+async function createUser(data: NewUser, companyId?: string | null) {
+	return prisma.user.create({
+		data: {
+			name: data.name,
+			email: data.email,
+			passwordHash: await bcrypt.hash(data.password, 12),
+			role: data.role,
+			companyId:
+				data.role === Role.SUPER_ADMIN ? null : companyId,
+		},
+		select: {
+			id: true,
+			name: true,
+			email: true,
+			role: true,
+			companyId: true,
+		},
+	});
+}
+
+export const POST = route(
+	async(request: Request) => {
+		const actor = await requireUser();
+		ensure(
+			ADMIN_ROLES.includes(actor.role),
+			403,
+			"Tidak memiliki izin membuat pengguna.",
+		);
+		if (isDemoMode()) return demoForbidden();
+		const data = await parseBody(
+			request,
+			userSchema,
+			"Data pengguna tidak valid.",
+		);
+		const companyId = companyForNewUser(actor, data);
+		await ensureActiveCompany(companyId);
+		const user = await createUser(data, companyId);
+		return NextResponse.json({ user }, { status: 201 });
+	},
+	{ duplicate: "Email sudah digunakan." },
+);

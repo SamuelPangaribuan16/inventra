@@ -2,9 +2,12 @@ import { NextResponse } from "next/server";
 
 /**
  * Pembatas percobaan sederhana di memori (per proses).
- * - Cukup untuk satu container; tidak dibagi antar-instance dan reset saat aplikasi restart.
- * - Alamat IP diambil dari entri TERKANAN header X-Forwarded-For (yang ditambahkan proxy tepercaya,
- *   mis. Traefik). Entri paling kiri bisa dipalsukan klien, jadi tidak dipakai.
+ * - Cukup untuk satu container; tidak dibagi antar-instance dan
+ * reset saat aplikasi restart.
+ * - Alamat IP diambil dari entri TERKANAN header X-Forwarded-For
+ * (yang ditambahkan proxy tepercaya,
+ * mis. Traefik). Entri paling kiri bisa dipalsukan klien, jadi tidak
+ * dipakai.
  */
 type Entry = { count: number; resetAt: number };
 
@@ -29,14 +32,18 @@ function prune(now: number) {
 	if (store.size < MAX_KEYS) return;
 	for (const [key, entry] of store)
 		if (entry.resetAt <= now) store.delete(key);
-	// Masih penuh: buang entri tertua agar memori tidak tumbuh tanpa batas.
+	// Masih penuh: buang entri tertua agar memori tidak tumbuh tanpa
+	// batas.
 	for (const key of store.keys()) {
 		if (store.size < MAX_KEYS) break;
 		store.delete(key);
 	}
 }
 
-/** Mengembalikan sisa detik jika kunci sudah mencapai batas, atau null jika masih boleh. */
+/**
+ * Mengembalikan sisa detik jika kunci sudah mencapai batas, atau
+ * null jika masih boleh.
+ */
 export function blockedFor(
 	key: string,
 	max: number,
@@ -85,7 +92,9 @@ export function tooManyRequests(retryAfterSeconds: number) {
 	const minutes = Math.ceil(retryAfterSeconds / 60);
 	return NextResponse.json(
 		{
-			message: `Terlalu banyak percobaan. Coba lagi dalam ${minutes} menit.`,
+			message:
+				"Terlalu banyak percobaan. " +
+				`Coba lagi dalam ${minutes} menit.`,
 		},
 		{
 			status: 429,

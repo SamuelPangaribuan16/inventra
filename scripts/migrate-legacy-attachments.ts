@@ -22,7 +22,8 @@ async function main() {
 		const fileName = path.basename(attachment.fileName);
 		if (attachment.fileName !== `/uploads/${fileName}`) {
 			throw new Error(
-				`Unexpected legacy attachment path for ${attachment.id}.`,
+				"Unexpected legacy attachment path " +
+					`for ${attachment.id}.`,
 			);
 		}
 		const sourcePath = path.join(legacyDirectory, fileName);
@@ -36,7 +37,8 @@ async function main() {
 	}
 
 	console.log(
-		`Migrated ${attachments.length} legacy asset attachment(s) to private storage.`,
+		`Migrated ${attachments.length} legacy asset ` +
+			"attachment(s) to private storage.",
 	);
 }
 
