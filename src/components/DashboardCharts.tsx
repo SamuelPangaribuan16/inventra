@@ -62,7 +62,10 @@ function Donut({ data }: { data: [string, number][] }) {
 								fill="none"
 								stroke={STATUS_COLORS[label] || "#999"}
 								strokeWidth="18"
-								strokeDasharray={`${length} ${circumference - length}`}
+								strokeDasharray={[
+									length,
+									circumference - length,
+								].join(" ")}
 								strokeDashoffset={-offset}
 								transform="rotate(-90 70 70)"
 							/>

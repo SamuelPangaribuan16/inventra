@@ -66,110 +66,121 @@ test("logout menghapus cookie sesi", async() => {
 	);
 });
 
-test("pendaftaran karyawan perlu persetujuan sebelum bisa login", async() => {
-	const companyResult = await api("/api/auth/register");
-	assert.equal(companyResult.status, 200);
-	const { companies } = await companyResult.json();
-	const email = `registration-${randomUUID()}@example.test`;
-	let userId: string | undefined;
+test(
+	"pendaftaran karyawan perlu persetujuan sebelum " + "bisa login",
+	async() => {
+		const companyResult = await api("/api/auth/register");
+		assert.equal(companyResult.status, 200);
+		const { companies } = await companyResult.json();
+		const email = `registration-${randomUUID()}@example.test`;
+		let userId: string | undefined;
 
-	try {
-		const registration = await api(
-			"/api/auth/register",
-			undefined,
-			{
-				method: "POST",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({
-					name: "Test Employee",
-					email,
-					password: "A-strong-password-123",
-					confirmPassword: "A-strong-password-123",
-					companyId: companies[0].id,
-					role: "SUPER_ADMIN",
-				}),
-			},
-		);
-		assert.equal(registration.status, 201);
-		const created = await registration.json();
-		userId = created.userId;
-		const storedUser = await prisma.user.findUnique({
-			where: { id: userId },
-			select: { role: true, active: true },
-		});
-		assert.deepEqual(storedUser, {
-			role: "EMPLOYEE",
-			active: false,
-		});
+		try {
+			const registration = await api(
+				"/api/auth/register",
+				undefined,
+				{
+					method: "POST",
+					headers: { "Content-Type": "application/json" },
+					body: JSON.stringify({
+						name: "Test Employee",
+						email,
+						password: "A-strong-password-123",
+						confirmPassword: "A-strong-password-123",
+						companyId: companies[0].id,
+						role: "SUPER_ADMIN",
+					}),
+				},
+			);
+			assert.equal(registration.status, 201);
+			const created = await registration.json();
+			userId = created.userId;
+			const storedUser = await prisma.user.findUnique({
+				where: { id: userId },
+				select: { role: true, active: true },
+			});
+			assert.deepEqual(storedUser, {
+				role: "EMPLOYEE",
+				active: false,
+			});
 
-		const pendingLogin = await login(
-			email,
-			"A-strong-password-123",
-		);
-		assert.equal(pendingLogin.response.status, 403);
+			const pendingLogin = await login(
+				email,
+				"A-strong-password-123",
+			);
+			assert.equal(pendingLogin.response.status, 403);
 
-		const admin = await login("admin@inventra.id");
-		const approval = await api(
-			`/api/users/${userId}`,
-			admin.cookie,
-			{
-				method: "PATCH",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ action: "APPROVE" }),
-			},
-		);
-		assert.equal(approval.status, 200);
-		const activeLogin = await login(email, "A-strong-password-123");
-		assert.equal(activeLogin.response.status, 200);
-	} finally {
-		if (userId) await prisma.user.delete({ where: { id: userId } });
-	}
-});
+			const admin = await login("admin@inventra.id");
+			const approval = await api(
+				`/api/users/${userId}`,
+				admin.cookie,
+				{
+					method: "PATCH",
+					headers: { "Content-Type": "application/json" },
+					body: JSON.stringify({ action: "APPROVE" }),
+				},
+			);
+			assert.equal(approval.status, 200);
+			const activeLogin = await login(
+				email,
+				"A-strong-password-123",
+			);
+			assert.equal(activeLogin.response.status, 200);
+		} finally {
+			if (userId)
+				await prisma.user.delete({ where: { id: userId } });
+		}
+	},
+);
 
-test("Admin PT tidak dapat menyetujui pendaftar dari PT lain", async() => {
-	const companyResult = await api("/api/auth/register");
-	const { companies } = await companyResult.json();
-	const otherCompany = companies.find(
-		(company: { name: string }) =>
-			company.name !== "PT Maju Jaya Abadi",
-	);
-	assert.ok(otherCompany);
-	const email = `cross-company-${randomUUID()}@example.test`;
-	let userId: string | undefined;
+test(
+	"Admin PT tidak dapat menyetujui pendaftar dari " + "PT lain",
+	async() => {
+		const companyResult = await api("/api/auth/register");
+		const { companies } = await companyResult.json();
+		const otherCompany = companies.find(
+			(company: { name: string }) =>
+				company.name !== "PT Maju Jaya Abadi",
+		);
+		assert.ok(otherCompany);
+		const email = `cross-company-${randomUUID()}@example.test`;
+		let userId: string | undefined;
 
-	try {
-		const registration = await api(
-			"/api/auth/register",
-			undefined,
-			{
-				method: "POST",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({
-					name: "Cross Company Employee",
-					email,
-					password: "A-strong-password-123",
-					confirmPassword: "A-strong-password-123",
-					companyId: otherCompany.id,
-				}),
-			},
-		);
-		assert.equal(registration.status, 201);
-		userId = (await registration.json()).userId;
-		const admin = await login("mja@inventra.id");
-		const approval = await api(
-			`/api/users/${userId}`,
-			admin.cookie,
-			{
-				method: "PATCH",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ action: "APPROVE" }),
-			},
-		);
-		assert.equal(approval.status, 403);
-	} finally {
-		if (userId) await prisma.user.delete({ where: { id: userId } });
-	}
-});
+		try {
+			const registration = await api(
+				"/api/auth/register",
+				undefined,
+				{
+					method: "POST",
+					headers: { "Content-Type": "application/json" },
+					body: JSON.stringify({
+						name: "Cross Company Employee",
+						email,
+						password: "A-strong-password-123",
+						confirmPassword: "A-strong-password-123",
+						companyId: otherCompany.id,
+					}),
+				},
+			);
+			assert.equal(registration.status, 201);
+			userId = (await registration.json()).userId;
+			const admin = await login("mja@inventra.id");
+			const approval = await api(
+				`/api/users/${userId}`,
+				admin.cookie,
+				{
+					method: "PATCH",
+					headers: { "Content-Type": "application/json" },
+					body: JSON.stringify({ action: "APPROVE" }),
+				},
+			);
+			assert.equal(approval.status, 403);
+		} finally {
+			if (userId)
+				await prisma.user.delete({ where: { id: userId } });
+		}
+	},
+);
 
 test("Super Admin dapat melihat seluruh PT", async() => {
 	const loginResult = await login("admin@inventra.id");
@@ -216,38 +227,54 @@ test("karyawan tidak dapat mengelola pengguna", async() => {
 	assert.equal(response.status, 403);
 });
 
-test("unggahan menolak file yang ekstensi MIME-nya tidak sesuai isi", async() => {
-	const loginResult = await login("admin@inventra.id");
-	const assetResponse = await api("/api/assets", loginResult.cookie);
-	const { assets } = await assetResponse.json();
-	const formData = new FormData();
-	formData.append(
-		"file",
-		new Blob(["not a PNG"], { type: "image/png" }),
-		"fake.png",
-	);
+test(
+	"unggahan menolak file yang ekstensi MIME-nya " +
+		"tidak sesuai isi",
+	async() => {
+		const loginResult = await login("admin@inventra.id");
+		const assetResponse = await api(
+			"/api/assets",
+			loginResult.cookie,
+		);
+		const { assets } = await assetResponse.json();
+		const formData = new FormData();
+		formData.append(
+			"file",
+			new Blob(["not a PNG"], { type: "image/png" }),
+			"fake.png",
+		);
 
-	const response = await api(
-		`/api/assets/${assets[0].id}/attachments`,
-		loginResult.cookie,
-		{
-			method: "POST",
-			body: formData,
-		},
-	);
-	assert.equal(response.status, 415);
-});
+		const response = await api(
+			`/api/assets/${assets[0].id}/attachments`,
+			loginResult.cookie,
+			{
+				method: "POST",
+				body: formData,
+			},
+		);
+		assert.equal(response.status, 415);
+	},
+);
 
-test("manajemen tidak dapat mengajukan atau mengubah peminjaman", async() => {
-	const loginResult = await login("manajemen@inventra.id");
-	assert.equal(loginResult.response.status, 200);
-	const response = await api("/api/borrowings", loginResult.cookie, {
-		method: "POST",
-		headers: { "Content-Type": "application/json" },
-		body: JSON.stringify({
-			assetId: "asset-tidak-valid",
-			dueAt: new Date(Date.now() + 86400000).toISOString(),
-		}),
-	});
-	assert.equal(response.status, 403);
-});
+test(
+	"manajemen tidak dapat mengajukan atau mengubah " + "peminjaman",
+	async() => {
+		const loginResult = await login("manajemen@inventra.id");
+		assert.equal(loginResult.response.status, 200);
+		const response = await api(
+			"/api/borrowings",
+			loginResult.cookie,
+			{
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					assetId: "asset-tidak-valid",
+					dueAt: new Date(
+						Date.now() + 86400000,
+					).toISOString(),
+				}),
+			},
+		);
+		assert.equal(response.status, 403);
+	},
+);

@@ -17,12 +17,15 @@ export const metadata: Metadata = {
 	description: "Sistem inventaris aset IT multi-perusahaan",
 };
 
+const bodyFonts = [
+	geistSans.variable,
+	geistMono.variable,
+	"h-full antialiased",
+].join(" ");
+
 export default function RootLayout({ children }: LayoutProps<"/">) {
 	return (
-		<html
-			lang="en"
-			className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
-		>
+		<html lang="en" className={bodyFonts}>
 			<body className="min-h-full flex flex-col">{children}</body>
 		</html>
 	);

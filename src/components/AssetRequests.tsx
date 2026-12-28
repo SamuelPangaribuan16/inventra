@@ -30,6 +30,10 @@ type Option = {
 	company: { name: string };
 };
 
+function optionLabel({ company, code, name }: Option) {
+	return `${company.name}: ${code} - ${name}`;
+}
+
 function statusText(item: AssetRequestItem): [string, string] {
 	if (item.closeReason) return [item.closeReason, "rejected"];
 	if (item.open)
@@ -118,6 +122,14 @@ export default function AssetRequests({
 			)}
 			{requests.map((item) => {
 				const [label, tone] = statusText(item);
+				const prefix = options.length ? "Pilih" : "Tidak ada";
+				const placeholder = [
+					prefix,
+					item.category,
+					"tersedia",
+				].join(" ");
+				const { company } = item.requester;
+				const from = company ? ` (${company.name})` : "";
 				return (
 					<article className="borrowing-card" key={item.id}>
 						<div className="borrowing-main">
@@ -152,18 +164,14 @@ export default function AssetRequests({
 										required
 									>
 										<option value="">
-											{options.length
-												? `Pilih ${item.category} tersedia`
-												: `Tidak ada ${item.category} tersedia`}
+											{placeholder}
 										</option>
 										{options.map((asset) => (
 											<option
 												key={asset.id}
 												value={asset.id}
 											>
-												{asset.company.name}:{" "}
-												{asset.code} -{" "}
-												{asset.name}
+												{optionLabel(asset)}
 											</option>
 										))}
 									</select>
@@ -190,9 +198,7 @@ export default function AssetRequests({
 							<span>Pemohon</span>
 							<strong>
 								{item.requester.name}
-								{item.requester.company
-									? ` (${item.requester.company.name})`
-									: ""}
+								{from}
 							</strong>
 							<span>Dipakai sampai</span>
 							<strong>
