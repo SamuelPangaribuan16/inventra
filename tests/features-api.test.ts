@@ -91,6 +91,7 @@ after(async () => {
   await prisma.assetHistory.deleteMany({ where: { assetId: { in: assetIds } } });
   await prisma.borrowing.deleteMany({ where: { assetId: { in: assetIds } } });
   await prisma.assetHolding.deleteMany({ where: { assetId: { in: assetIds } } });
+  await prisma.assetRequest.deleteMany({ where: { requesterId: { in: userIds } } });
   await prisma.asset.deleteMany({ where: { id: { in: assetIds } } });
   await prisma.user.deleteMany({ where: { id: { in: userIds } } });
   await prisma.company.deleteMany({ where: { id: { in: companyIds } } });
@@ -166,6 +167,108 @@ test("harga perolehan tidak terlihat oleh karyawan tetapi terlihat oleh admin", 
   assert.equal(adminAsset.purchasePrice, "9000000");
   assert.equal(adminAsset.notes, "catatan");
   assert.equal(employeeAsset.purchasePrice, null);
+});
+
+// ---------- Peminjaman antar-PT ----------
+test("antar-PT: Admin PT A meminjam aset PT B, hanya Admin PT B yang memutuskan", async () => {
+  const asset = await createAsset(adminB.cookie, companyB.id, "Aset lintas PT", { purchasePrice: "7000000", notes: "rahasia PT B" });
+
+  const list = await (await request("/api/assets/borrowable", adminA.cookie)).json();
+  const listed = list.assets.find((item: { id: string }) => item.id === asset.id);
+  assert.ok(listed, "aset PT lain harus bisa dipilih");
+  assert.deepEqual(Object.keys(listed).sort(), ["category", "code", "company", "companyId", "id", "name"]);
+
+  const dueAt = new Date(Date.now() + 86400000).toISOString();
+  const created = await request("/api/borrowings", adminA.cookie, { method: "POST", json: { assetId: asset.id, dueAt } });
+  assert.equal(created.status, 201, await created.clone().text());
+  const { borrowing } = await created.json();
+
+  const after = await (await request("/api/assets/borrowable", adminA.cookie)).json();
+  assert.ok(!after.assets.some((item: { id: string }) => item.id === asset.id), "aset dengan pengajuan menunggu disembunyikan");
+
+  const view = async (session: Session) => {
+    const data = await (await request("/api/borrowings", session.cookie)).json();
+    return data.borrowings.find((item: { id: string }) => item.id === borrowing.id);
+  };
+  const ownerView = await view(adminB);
+  assert.equal(ownerView.canDecide, true);
+  assert.equal(ownerView.crossCompany, true, "dipakai untuk notifikasi lonceng");
+  const borrowerView = await view(adminA);
+  assert.equal(borrowerView.canDecide, false, "Admin PT peminjam hanya melihat");
+  assert.equal(borrowerView.asset.purchasePrice, undefined);
+  assert.equal(borrowerView.asset.notes, undefined);
+
+  const decide = (session: Session, json: unknown) => request(`/api/borrowings/${borrowing.id}`, session.cookie, { method: "PATCH", json });
+  assert.equal((await decide(adminA, { action: "APPROVE" })).status, 403);
+  assert.equal((await decide(employeeA, { action: "APPROVE" })).status, 403);
+  assert.equal((await decide(adminB, { action: "APPROVE" })).status, 200);
+  assert.equal((await decide(adminA, { action: "RETURN", condition: "AVAILABLE" })).status, 403);
+  assert.equal((await decide(adminB, { action: "RETURN", condition: "AVAILABLE" })).status, 200);
+  // Akses detail aset PT lain tetap tertutup.
+  assert.equal((await request(`/api/assets/${asset.id}`, employeeA.cookie)).status, 403);
+});
+
+test("antar-PT: karyawan hanya boleh meminjam aset PT-nya sendiri", async () => {
+  const foreign = await createAsset(adminB.cookie, companyB.id, "Aset PT B");
+  const own = await createAsset(adminA.cookie, companyA.id, "Aset PT A");
+  const list = await (await request("/api/assets/borrowable", employeeA.cookie)).json();
+  assert.ok(list.assets.some((item: { id: string }) => item.id === own.id));
+  assert.ok(list.assets.every((item: { companyId: string }) => item.companyId === companyA.id));
+  const dueAt = new Date(Date.now() + 86400000).toISOString();
+  const borrow = (assetId: string) => request("/api/borrowings", employeeA.cookie, { method: "POST", json: { assetId, dueAt } });
+  assert.equal((await borrow(foreign.id)).status, 403);
+  assert.equal((await borrow(own.id)).status, 201);
+  assert.equal((await request("/api/assets/borrowable")).status, 401);
+});
+
+// ---------- Permintaan barang karyawan ----------
+test("permintaan: Admin A carikan HP dari PT B, Admin B setuju, Admin A ACC, karyawan jadi peminjam", async () => {
+  const phone = await createAsset(adminB.cookie, companyB.id, "HP lapangan", { category: "HP" });
+  const dueAt = new Date(Date.now() + 86400000).toISOString();
+  const made = await request("/api/requests", employeeA.cookie, { method: "POST", json: { category: "HP", purpose: "Tugas lapangan", dueAt } });
+  assert.equal(made.status, 201, await made.clone().text());
+  const { request: need } = await made.json();
+
+  const source = (session: Session) => request(`/api/requests/${need.id}`, session.cookie, { method: "PATCH", json: { action: "SOURCE", assetId: phone.id } });
+  assert.equal((await source(employeeA)).status, 403);
+  assert.equal((await source(adminB)).status, 403);
+  assert.equal((await source(adminA)).status, 200);
+  assert.equal((await source(adminA)).status, 409, "tidak boleh diajukan dua kali");
+
+  const find = async (session: Session) => {
+    const data = await (await request("/api/borrowings", session.cookie)).json();
+    return data.borrowings.find((item: { requestId: string }) => item.requestId === need.id);
+  };
+  const borrowing = await find(adminA);
+  assert.equal(borrowing.borrower.id, employeeA.id);
+  const decide = (session: Session, action: string) => request(`/api/borrowings/${borrowing.id}`, session.cookie, { method: "PATCH", json: { action } });
+  assert.equal((await decide(adminA, "CONFIRM")).status, 409, "belum disetujui pemilik");
+  assert.equal((await decide(adminA, "APPROVE")).status, 403);
+  assert.equal((await decide(adminB, "APPROVE")).status, 200);
+  assert.equal((await find(adminA)).status, "OWNER_APPROVED");
+  assert.equal((await find(adminA)).canConfirm, true);
+  assert.equal((await prisma.asset.findUniqueOrThrow({ where: { id: phone.id } })).status, "AVAILABLE");
+  const assign = await request(`/api/assets/${phone.id}/actions`, adminB.cookie, { method: "POST", json: { action: "ASSIGN", userId: adminB.id } });
+  assert.equal(assign.status, 409, "aset sudah dicadangkan");
+  assert.equal((await decide(adminB, "CONFIRM")).status, 403);
+  assert.equal((await decide(employeeA, "CONFIRM")).status, 403);
+  assert.equal((await decide(adminA, "CONFIRM")).status, 200);
+  assert.equal((await find(employeeA)).status, "APPROVED");
+  assert.equal((await prisma.asset.findUniqueOrThrow({ where: { id: phone.id } })).status, "BORROWED");
+});
+
+test("permintaan: ditolak pemilik -> terbuka lagi; pemohon dapat membatalkan", async () => {
+  const phone = await createAsset(adminB.cookie, companyB.id, "HP cadangan", { category: "HP" });
+  const dueAt = new Date(Date.now() + 86400000).toISOString();
+  const { request: need } = await (await request("/api/requests", employeeA.cookie, { method: "POST", json: { category: "HP", purpose: "Uji tolak", dueAt } })).json();
+  const patch = (session: Session, json: unknown) => request(`/api/requests/${need.id}`, session.cookie, { method: "PATCH", json });
+  assert.equal((await patch(adminA, { action: "SOURCE", assetId: phone.id })).status, 200);
+  const borrowing = await prisma.borrowing.findFirstOrThrow({ where: { requestId: need.id } });
+  assert.equal((await request(`/api/borrowings/${borrowing.id}`, adminB.cookie, { method: "PATCH", json: { action: "REJECT" } })).status, 200);
+  const list = await (await request("/api/requests", adminA.cookie)).json();
+  assert.equal(list.requests.find((item: { id: string }) => item.id === need.id).canSource, true);
+  assert.equal((await patch(employeeA, { action: "CLOSE" })).status, 200);
+  assert.equal((await patch(adminA, { action: "SOURCE", assetId: phone.id })).status, 409);
 });
 
 // ---------- Ganti password ----------

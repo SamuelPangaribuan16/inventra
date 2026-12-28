@@ -6,6 +6,7 @@ import { prisma } from "@/lib/prisma";
 
 const decisionSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("APPROVE") }),
+  z.object({ action: z.literal("CONFIRM") }),
   z.object({ action: z.literal("REJECT"), notes: z.string().trim().max(500).optional() }),
   z.object({
     action: z.literal("RETURN"),
@@ -30,18 +31,44 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
     const result = await prisma.$transaction(async (tx) => {
       const borrowing = await tx.borrowing.findUnique({
         where: { id },
-        include: { asset: true },
+        include: { asset: true, borrower: true },
       });
       if (!borrowing) throw new ActionError("Pengajuan tidak ditemukan.", 404);
-      if (user.role === Role.ADMIN_PT && borrowing.asset.companyId !== user.companyId) {
-        throw new ActionError("Admin PT hanya dapat memproses peminjaman di PT-nya.", 403);
-      }
+      const isSuper = user.role === Role.SUPER_ADMIN;
+      const isOwnerAdmin = isSuper || borrowing.asset.companyId === user.companyId;
+      const isBorrowerAdmin = isSuper || borrowing.borrower.companyId === user.companyId;
+      // Pemilik aset menyetujui dan menerima pengembalian; Admin PT peminjam memberi ACC akhir.
+      // Pembatalan boleh oleh keduanya (Admin peminjam hanya untuk permintaan karyawannya).
+      const allowed = parsed.data.action === "CONFIRM" ? isBorrowerAdmin
+        : parsed.data.action === "REJECT" ? isOwnerAdmin
+          || (isBorrowerAdmin && (borrowing.requestId !== null || borrowing.status === BorrowStatus.OWNER_APPROVED))
+          : isOwnerAdmin;
+      if (!allowed) throw new ActionError("Anda tidak berwenang atas tindakan ini.", 403);
 
       await tx.$queryRaw`SELECT "id" FROM "Asset" WHERE "id" = ${borrowing.assetId} FOR UPDATE`;
-      const fresh = await tx.borrowing.findUniqueOrThrow({ where: { id }, include: { asset: true } });
-      if (parsed.data.action === "APPROVE") {
-        if (fresh.status !== BorrowStatus.PENDING) throw new ActionError("Pengajuan ini sudah diproses.", 409);
+      const fresh = await tx.borrowing.findUniqueOrThrow({ where: { id }, include: { asset: true, borrower: true } });
+      if (parsed.data.action === "APPROVE" || parsed.data.action === "CONFIRM") {
+        const expected = parsed.data.action === "APPROVE" ? BorrowStatus.PENDING : BorrowStatus.OWNER_APPROVED;
+        if (fresh.status !== expected) throw new ActionError("Pengajuan ini sudah diproses.", 409);
         if (fresh.asset.status !== AssetStatus.AVAILABLE) throw new ActionError("Aset tidak lagi tersedia.", 409);
+
+        // Permintaan karyawan untuk aset PT lain: setelah pemilik setuju, masih menunggu ACC PT peminjam.
+        if (parsed.data.action === "APPROVE" && fresh.requestId && fresh.borrower.companyId !== fresh.asset.companyId) {
+          const reserved = await tx.borrowing.update({
+            where: { id },
+            data: { status: BorrowStatus.OWNER_APPROVED, approverId: user.id },
+          });
+          await tx.assetHistory.create({
+            data: {
+              assetId: fresh.assetId, actorId: user.id, action: AssetAction.BORROW_APPROVED,
+              oldStatus: AssetStatus.AVAILABLE, newStatus: AssetStatus.AVAILABLE,
+              notes: "Disetujui pemilik aset, menunggu ACC PT peminjam",
+            },
+          });
+          return reserved;
+        }
+        if (!fresh.borrower.active) throw new ActionError("Akun peminjam sudah tidak aktif.", 409);
+
         const updated = await tx.borrowing.update({
           where: { id },
           data: { status: BorrowStatus.APPROVED, approverId: user.id, approvedAt: new Date() },
@@ -51,14 +78,16 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
           data: {
             assetId: fresh.assetId, actorId: user.id, action: AssetAction.BORROW_APPROVED,
             oldStatus: AssetStatus.AVAILABLE, newStatus: AssetStatus.BORROWED,
-            notes: `Disetujui untuk ${fresh.dueAt.toLocaleDateString("id-ID")}`,
+            notes: `Dipinjamkan kepada ${fresh.borrower.name} sampai ${fresh.dueAt.toLocaleDateString("id-ID")}`,
           },
         });
         return updated;
       }
 
       if (parsed.data.action === "REJECT") {
-        if (fresh.status !== BorrowStatus.PENDING) throw new ActionError("Hanya pengajuan yang menunggu dapat ditolak.", 409);
+        if (fresh.status !== BorrowStatus.PENDING && fresh.status !== BorrowStatus.OWNER_APPROVED) {
+          throw new ActionError("Hanya pengajuan yang menunggu dapat ditolak.", 409);
+        }
         const updated = await tx.borrowing.update({
           where: { id },
           data: { status: BorrowStatus.REJECTED, approverId: user.id, approvedAt: new Date() },

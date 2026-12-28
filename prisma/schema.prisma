@@ -39,6 +39,7 @@ enum AssetAction {
 
 enum BorrowStatus {
   PENDING
+  OWNER_APPROVED
   APPROVED
   REJECTED
   RETURNED
@@ -70,6 +71,7 @@ model User {
   borrowings   Borrowing[]   @relation("Borrower")
   approvals    Borrowing[]   @relation("Approver")
   history      AssetHistory[]
+  requests     AssetRequest[]
   createdAt    DateTime      @default(now())
   updatedAt    DateTime      @updatedAt
 }
@@ -125,11 +127,30 @@ model Borrowing {
   approvedAt  DateTime?
   returnedAt  DateTime?
   returnNotes String?
+  requestId   String?
+  request     AssetRequest? @relation(fields: [requestId], references: [id])
   createdAt   DateTime     @default(now())
   updatedAt   DateTime     @updatedAt
 
   @@index([assetId, status])
   @@index([borrowerId, status])
+  @@index([requestId])
+}
+
+/// Permintaan barang dari karyawan; Admin PT mencarikan asetnya (dari PT sendiri atau PT lain).
+model AssetRequest {
+  id          String      @id @default(cuid())
+  requesterId String
+  requester   User        @relation(fields: [requesterId], references: [id])
+  category    String
+  purpose     String
+  dueAt       DateTime
+  closedAt    DateTime?
+  closeReason String?
+  borrowings  Borrowing[]
+  createdAt   DateTime    @default(now())
+
+  @@index([requesterId])
 }
 
 model AssetHistory {

@@ -1,7 +1,7 @@
 import { AssetStatus, Prisma, Role } from "@prisma/client";
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { createAssetForCompany } from "@/lib/asset-create";
+import { ASSET_CATEGORIES, createAssetForCompany } from "@/lib/asset-create";
 import { getSession } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 
@@ -9,7 +9,7 @@ const createAssetSchema = z.object({
   companyId: z.string().optional(),
   companyName: z.string().optional(),
   name: z.string().trim().min(1),
-  category: z.enum(["Laptop", "PC Desktop", "Monitor", "Printer", "Jaringan", "Furnitur", "Aksesoris", "Lainnya"]),
+  category: z.enum(ASSET_CATEGORIES),
   serialNumber: z.string().trim().optional(),
   location: z.string().trim().optional(),
   purchaseDate: z.iso.date().optional(),

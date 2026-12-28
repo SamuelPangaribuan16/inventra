@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import DashboardCharts from "@/components/DashboardCharts";
 import QrLabel from "@/components/QrLabel";
+import AssetRequests, { type AssetRequestItem } from "@/components/AssetRequests";
 import { csvToImportRows, downloadFile, IMPORT_TEMPLATE, parseCsv, toCsv } from "@/lib/csv";
 import {
   ArrowDownToLine,
@@ -47,7 +48,7 @@ type Asset = {
   notes: string;
 };
 
-const CATEGORIES = ["Laptop", "PC Desktop", "Monitor", "Printer", "Jaringan", "Furnitur", "Aksesoris", "Lainnya"];
+const CATEGORIES = ["Laptop", "HP", "PC Desktop", "Monitor", "Printer", "Jaringan", "Furnitur", "Aksesoris", "Lainnya"];
 const ALL_STATUSES: Status[] = ["Tersedia", "Dipakai", "Dipinjam", "Servis", "Rusak", "Dihapus buku"];
 const PAGE_SIZE = 15;
 const DEMO_MODE = process.env.NEXT_PUBLIC_DEMO_MODE === "true";
@@ -62,17 +63,31 @@ type AssetActionBody =
 
 type Borrowing = {
   id: string;
-  status: "PENDING" | "APPROVED" | "REJECTED" | "RETURNED" | "OVERDUE";
+  status: "PENDING" | "OWNER_APPROVED" | "APPROVED" | "REJECTED" | "RETURNED" | "OVERDUE";
   dueAt: string;
   purpose: string | null;
+  canDecide: boolean;
+  canConfirm: boolean;
+  canCancel: boolean;
+  canReturn: boolean;
+  crossCompany: boolean;
   asset: {
     id: string;
     code: string;
     name: string;
+    companyId: string;
     company: { name: string };
   };
-  borrower: { id: string; name: string; email: string };
+  borrower: { id: string; name: string; email: string; company: { name: string } | null };
   approver: { name: string } | null;
+};
+
+type BorrowableAsset = {
+  id: string;
+  code: string;
+  name: string;
+  companyId: string;
+  company: { name: string };
 };
 
 type AssetHistoryItem = {
@@ -169,6 +184,10 @@ export default function Home() {
   const [borrowDueAt, setBorrowDueAt] = useState("");
   const [borrowPurpose, setBorrowPurpose] = useState("");
   const [borrowError, setBorrowError] = useState("");
+  const [borrowableAssets, setBorrowableAssets] = useState<BorrowableAsset[]>([]);
+  const [assetRequests, setAssetRequests] = useState<AssetRequestItem[]>([]);
+  const [requestModal, setRequestModal] = useState(false);
+  const [requestError, setRequestError] = useState("");
   const [selectedHistory, setSelectedHistory] = useState<AssetHistoryItem[]>([]);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [selectedAttachments, setSelectedAttachments] = useState<AssetAttachment[]>([]);
@@ -305,6 +324,41 @@ export default function Home() {
     if (!response.ok) return;
     const data = await response.json();
     setBorrowings(data.borrowings);
+    const requestResponse = await fetch("/api/requests");
+    if (requestResponse.ok) setAssetRequests((await requestResponse.json()).requests);
+  }
+
+  async function submitRequest(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setRequestError("");
+    const form = new FormData(event.currentTarget);
+    const response = await fetch("/api/requests", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        category: form.get("category"),
+        purpose: form.get("purpose"),
+        dueAt: new Date(String(form.get("dueAt"))).toISOString(),
+      }),
+    });
+    if (!response.ok) {
+      setRequestError((await response.json().catch(() => null))?.message || "Permintaan gagal dikirim.");
+      return;
+    }
+    setRequestModal(false);
+    await loadBorrowings();
+  }
+
+  async function openBorrowModal() {
+    setBorrowError("");
+    setBorrowAssetId("");
+    setBorrowableAssets([]);
+    setBorrowModal(true);
+    const response = await fetch("/api/assets/borrowable");
+    if (response.status === 401) { setBorrowModal(false); handleSessionExpired(); return; }
+    if (!response.ok) { setBorrowError("Daftar aset gagal dimuat."); return; }
+    const data = await response.json();
+    setBorrowableAssets(data.assets);
   }
 
   async function loadCompanies() {
@@ -405,6 +459,14 @@ export default function Home() {
     return () => window.clearInterval(timer);
   }, [selected]);
 
+  // Muat ulang berkala agar pengajuan baru muncul di ikon lonceng tanpa refresh halaman.
+  const signedIn = sessionUser !== null;
+  useEffect(() => {
+    if (!signedIn) return;
+    const timer = window.setInterval(() => { void loadBorrowings(); }, 30000);
+    return () => window.clearInterval(timer);
+  }, [signedIn]);
+
   async function submitBorrowing(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setBorrowError("");
@@ -429,16 +491,15 @@ export default function Home() {
     await loadBorrowings();
   }
 
-  async function decideBorrowing(id: string, action: "APPROVE" | "REJECT" | "RETURN", condition?: "AVAILABLE" | "IN_SERVICE" | "DAMAGED") {
+  async function decideBorrowing(id: string, action: "APPROVE" | "CONFIRM" | "REJECT" | "RETURN", condition?: "AVAILABLE" | "IN_SERVICE" | "DAMAGED") {
     const response = await fetch(`/api/borrowings/${id}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ action, ...(condition ? { condition } : {}) }),
     });
-    if (response.ok) {
-      await loadBorrowings();
-      await loadAssets();
-    }
+    if (!response.ok) setNotice((await response.json().catch(() => null))?.message || "Peminjaman gagal diproses.");
+    await loadBorrowings();
+    await loadAssets();
   }
 
   async function login(event: React.FormEvent<HTMLFormElement>) {
@@ -519,6 +580,7 @@ export default function Home() {
       setSessionUser(null);
       setAssets([]);
       setBorrowings([]);
+      setAssetRequests([]);
       setCompanies([]);
       setManagedUsers([]);
       setSelected(null);
@@ -864,7 +926,25 @@ export default function Home() {
     }
   }
 
+  // Pengajuan antar-PT yang menunggu keputusan pengguna ini (pemilik aset).
+  const incomingRequests = borrowings.filter((borrowing) =>
+    borrowing.canDecide && borrowing.crossCompany);
   const notifications = [
+    ...assetRequests.filter((item) => item.canSource).map((item) => ({
+      key: `need-${item.id}`,
+      text: `${item.requester.name} butuh ${item.category}${item.latest ? " (pengajuan sebelumnya ditolak)" : ""}`,
+      run: () => setActiveView("borrowings"),
+    })),
+    ...borrowings.filter((borrowing) => borrowing.canConfirm).map((borrowing) => ({
+      key: `confirm-${borrowing.id}`,
+      text: `${borrowing.asset.name} untuk ${borrowing.borrower.name} menunggu ACC Anda`,
+      run: () => setActiveView("borrowings"),
+    })),
+    ...incomingRequests.map((borrowing) => ({
+      key: `request-${borrowing.id}`,
+      text: `${borrowing.borrower.company?.name ?? borrowing.borrower.name} mengajukan pinjam ${borrowing.asset.name} (${borrowing.asset.code})`,
+      run: () => setActiveView("borrowings"),
+    })),
     warnings.needsAttention > 0 && { key: "problem", text: `${warnings.needsAttention} aset rusak atau servis`, run: () => { setActiveView("dashboard"); setQuickFilter("problem"); } },
     warnings.overdueBorrowings > 0 && { key: "overdue", text: `${warnings.overdueBorrowings} peminjaman terlambat`, run: () => setActiveView("borrowings") },
     warnings.warrantySoon > 0 && { key: "warranty", text: `${warnings.warrantySoon} garansi habis dalam 90 hari`, run: () => { setActiveView("dashboard"); setQuickFilter("warranty"); } },
@@ -1096,31 +1176,41 @@ export default function Home() {
               <div><h2>Daftar peminjaman</h2><p>{borrowings.length} pengajuan ditemukan</p></div>
               {sessionUser?.role !== "MANAGEMENT" && (
                 <div className="header-actions">
-                  <button className="primary-button" onClick={() => setBorrowModal(true)}><Users size={17} />Ajukan peminjaman</button>
+                  {sessionUser?.role === "EMPLOYEE" && (
+                    <button className="secondary-button" onClick={() => { setRequestError(""); setRequestModal(true); }}><PackagePlus size={17} />Minta barang</button>
+                  )}
+                  <button className="primary-button" onClick={openBorrowModal}><Users size={17} />Ajukan peminjaman</button>
                 </div>
               )}
             </div>
+            <AssetRequests requests={assetRequests} onChanged={loadBorrowings} />
             <div className="borrowing-list">
               {borrowings.map((borrowing) => (
                 <article className="borrowing-card" key={borrowing.id}>
                   <div className="borrowing-main">
                     <strong>{borrowing.asset.name}</strong>
-                    <span>{borrowing.asset.code} - {borrowing.asset.company.name}</span>
+                    <span>{borrowing.asset.code} - milik {borrowing.asset.company.name}</span>
                     <p>{borrowing.purpose || "Tanpa tujuan peminjaman"}</p>
                   </div>
                   <div className="borrowing-meta">
-                    <span>Peminjam</span><strong>{borrowing.borrower.name}</strong>
+                    <span>Peminjam</span><strong>{borrowing.borrower.name}{borrowing.borrower.company ? ` (${borrowing.borrower.company.name})` : ""}</strong>
                     <span>Tenggat</span><strong>{new Date(borrowing.dueAt).toLocaleDateString("id-ID", { day: "numeric", month: "short", year: "numeric" })}</strong>
                   </div>
                   <div className="borrowing-actions">
-                    <span className={`borrow-status ${borrowing.status.toLowerCase()}`}>{borrowing.status === "PENDING" ? "Menunggu" : borrowing.status === "APPROVED" ? "Disetujui" : borrowing.status === "OVERDUE" ? "Terlambat" : borrowing.status === "REJECTED" ? "Ditolak" : "Kembali"}</span>
-                    {(sessionUser?.role === "SUPER_ADMIN" || sessionUser?.role === "ADMIN_PT") && borrowing.status === "PENDING" && (
+                    <span className={`borrow-status ${borrowing.status.toLowerCase()}`}>{borrowing.status === "PENDING" ? "Menunggu" : borrowing.status === "OWNER_APPROVED" ? "Menunggu ACC" : borrowing.status === "APPROVED" ? "Disetujui" : borrowing.status === "OVERDUE" ? "Terlambat" : borrowing.status === "REJECTED" ? "Ditolak" : "Kembali"}</span>
+                    {borrowing.canDecide && (
                       <>
                         <button className="secondary-button" onClick={() => decideBorrowing(borrowing.id, "REJECT")}>Tolak</button>
                         <button className="primary-button" onClick={() => decideBorrowing(borrowing.id, "APPROVE")}>Setujui</button>
                       </>
                     )}
-                    {(sessionUser?.role === "SUPER_ADMIN" || sessionUser?.role === "ADMIN_PT") && (borrowing.status === "APPROVED" || borrowing.status === "OVERDUE") && (
+                    {borrowing.canCancel && (
+                      <button className="secondary-button" onClick={() => decideBorrowing(borrowing.id, "REJECT")}>Batalkan</button>
+                    )}
+                    {borrowing.canConfirm && (
+                      <button className="primary-button" onClick={() => decideBorrowing(borrowing.id, "CONFIRM")}>ACC peminjaman</button>
+                    )}
+                    {borrowing.canReturn && (
                       <>
                         <button className="secondary-button" onClick={() => decideBorrowing(borrowing.id, "RETURN", "DAMAGED")}>Rusak</button>
                         <button className="secondary-button" onClick={() => decideBorrowing(borrowing.id, "RETURN", "IN_SERVICE")}>Servis</button>
@@ -1309,6 +1399,30 @@ export default function Home() {
         </div>
       )}
 
+      {requestModal && (
+        <div className="modal-backdrop" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && setRequestModal(false)}>
+          <div className="modal">
+            <div className="modal-header"><div><h2>Minta barang</h2><p>Admin PT akan mencarikan asetnya, termasuk dari PT lain</p></div><button onClick={() => setRequestModal(false)} aria-label="Tutup"><X size={20} /></button></div>
+            <form onSubmit={submitRequest}>
+              {requestError && <div className="login-error">{requestError}</div>}
+              <label>Jenis barang
+                <select name="category" required defaultValue="">
+                  <option value="" disabled>Pilih jenis barang</option>
+                  {CATEGORIES.map((item) => <option key={item}>{item}</option>)}
+                </select>
+              </label>
+              <label>Dipakai sampai
+                <input name="dueAt" type="datetime-local" required />
+              </label>
+              <label>Keperluan
+                <input name="purpose" maxLength={500} required placeholder="Contoh: HP untuk tugas lapangan" />
+              </label>
+              <div className="modal-actions"><button type="button" className="secondary-button" onClick={() => setRequestModal(false)}>Batal</button><button type="submit" className="primary-button">Kirim</button></div>
+            </form>
+          </div>
+        </div>
+      )}
+
       {borrowModal && (
         <div className="modal-backdrop" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && setBorrowModal(false)}>
           <div className="modal">
@@ -1318,8 +1432,12 @@ export default function Home() {
               <label>Aset
                 <select value={borrowAssetId} onChange={(event) => setBorrowAssetId(event.target.value)} required>
                   <option value="">Pilih aset tersedia</option>
-                  {assets.filter((asset) => asset.status === "Tersedia").map((asset) => (
-                    <option key={asset.id} value={String(asset.id)}>{asset.code} - {asset.name}</option>
+                  {[...new Map(borrowableAssets.map((asset) => [asset.companyId, asset.company.name]))].map(([companyId, companyName]) => (
+                    <optgroup key={companyId} label={companyName}>
+                      {borrowableAssets.filter((asset) => asset.companyId === companyId).map((asset) => (
+                        <option key={asset.id} value={asset.id}>{asset.code} - {asset.name}</option>
+                      ))}
+                    </optgroup>
                   ))}
                 </select>
               </label>

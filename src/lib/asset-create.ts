@@ -1,11 +1,11 @@
 import { AssetAction, AssetStatus, Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 
-export const ASSET_CATEGORIES = ["Laptop", "PC Desktop", "Monitor", "Printer", "Jaringan", "Furnitur", "Aksesoris", "Lainnya"] as const;
+export const ASSET_CATEGORIES = ["Laptop", "HP", "PC Desktop", "Monitor", "Printer", "Jaringan", "Furnitur", "Aksesoris", "Lainnya"] as const;
 export type AssetCategory = (typeof ASSET_CATEGORIES)[number];
 
 const categoryCodes: Record<AssetCategory, string> = {
-  Laptop: "LPT", "PC Desktop": "PCD", Monitor: "MON", Printer: "PRN",
+  Laptop: "LPT", HP: "HPN", "PC Desktop": "PCD", Monitor: "MON", Printer: "PRN",
   Jaringan: "NTW", Furnitur: "FUR", Aksesoris: "ACS", Lainnya: "OTH",
 };
 

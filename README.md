@@ -41,7 +41,7 @@ Satu akun memiliki salah satu peran berikut.
 | **Super Admin** | Semua PT | Menyiapkan PT, akun, dan pengelolaan lintas PT. |
 | **Admin PT** | PT yang terhubung ke akunnya | Mengelola pengguna dan pekerjaan inventaris PT tersebut. |
 | **Manajemen** | Semua PT, akses baca | Melihat aset, nilai perolehan, dashboard, dan pinjaman tanpa mengubahnya. |
-| **Karyawan** | PT sendiri, dengan pembatasan aset | Melihat aset yang relevan dan mengajukan pinjaman. |
+| **Karyawan** | PT sendiri, dengan pembatasan aset | Melihat aset yang relevan dan mengajukan pinjaman aset PT sendiri. |
 
 ### Hak akses per fitur
 
@@ -57,10 +57,10 @@ Satu akun memiliki salah satu peran berikut.
 | Mengubah status/menyerahkan aset | Endpoint API tersedia; kontrol UI aset belum tersedia | Endpoint API tersedia untuk PT sendiri; kontrol UI aset belum tersedia | Tidak | Tidak |
 | Mengunggah atau menghapus lampiran | Ya, sesuai cakupan API | Ya, untuk PT sendiri | Tidak dapat mengunggah/menghapus | Tidak dapat mengunggah/menghapus |
 | Melihat/mengunduh lampiran | Ya | PT sendiri | Ya | Hanya aset yang diserahkan kepadanya |
-| Mengajukan pinjaman | Ya, termasuk lintas PT | Ya, PT sendiri | Tidak | Ya, PT sendiri |
-| Melihat pinjaman | Semua PT | PT sendiri | Semua PT | Pengajuan miliknya sendiri |
-| Menyetujui/menolak pinjaman | Ya | Ya, PT sendiri | Tidak | Tidak |
-| Memproses pengembalian pinjaman | Ya | Ya, PT sendiri | Tidak | Tidak |
+| Mengajukan pinjaman | Ya, semua PT | Ya, semua PT | Tidak | Ya, PT sendiri saja |
+| Melihat pinjaman | Semua PT | Atas aset PT-nya, dan pengajuan orang PT-nya ke PT lain | Semua PT | Pengajuan miliknya sendiri |
+| Menyetujui/menolak pinjaman | Ya | Ya, hanya untuk aset milik PT-nya | Tidak | Tidak |
+| Memproses pengembalian pinjaman | Ya | Ya, hanya untuk aset milik PT-nya | Tidak | Tidak |
 | Melihat histori aset | Semua PT | PT sendiri | Semua PT | Aset yang diizinkan untuk dilihat |
 
 **Catatan penting:** daftar ini membedakan hak yang diberikan backend dari tombol/form yang tersedia di halaman saat ini. Beberapa endpoint untuk edit detail dan perubahan status aset sudah ada, tetapi belum memiliki kontrol lengkap di UI. Lihat bagian [Keterbatasan saat ini](#13-keterbatasan-saat-ini-dan-pekerjaan-lanjutan).
@@ -121,15 +121,39 @@ Dashboard menunjukkan ringkasan dan indikator, termasuk garansi yang akan berakh
 
 ### Alur peminjaman
 
-1. Karyawan, Admin PT, atau Super Admin memilih aset yang statusnya tersedia.
+1. Karyawan, Admin PT, atau Super Admin membuka **Peminjaman → Ajukan peminjaman**, lalu memilih aset tersedia. Daftar pilihan dikelompokkan per PT: Admin PT dan Super Admin melihat semua PT aktif, Karyawan hanya PT-nya sendiri.
 2. Pemohon mengisi tenggat pengembalian dan tujuan.
-3. Sistem menolak pengajuan untuk aset yang tidak tersedia atau sudah memiliki pengajuan pending.
-4. Admin PT terkait atau Super Admin menyetujui/menolak.
+3. Sistem menolak pengajuan untuk aset yang tidak tersedia, sudah memiliki pengajuan pending, atau milik PT yang tidak aktif.
+4. **Admin PT pemilik aset** (atau Super Admin) menyetujui/menolak.
 5. Saat disetujui, status aset berubah menjadi dipinjam.
-6. Admin memproses pengembalian dan memilih kondisi kembali yang tersedia di UI: tersedia atau servis.
+6. Admin PT pemilik aset memproses pengembalian dan memilih kondisi kembali: tersedia, servis, atau rusak.
 7. Peristiwa pengajuan, keputusan, dan pengembalian dicatat dalam histori aset.
 
 Manajemen tidak dapat mengajukan atau memutuskan pinjaman. Karyawan hanya melihat pinjamannya sendiri dan tidak dapat menyetujui atau menandai pinjaman sebagai kembali.
+
+### Permintaan barang oleh Karyawan
+
+Dipakai bila barang yang dibutuhkan tidak ada di PT karyawan, misalnya HP.
+
+1. Karyawan membuka **Peminjaman → Minta barang**, lalu mengisi jenis barang, keperluan, dan tanggal pemakaian.
+2. Admin PT karyawan memilih **Carikan aset** dan mengajukan aset tersedia dari PT lain (atau menolak permintaan).
+3. Admin PT pemilik aset menyetujui atau menolak. Jika ditolak, permintaan terbuka lagi dan bisa dicarikan dari PT lain.
+4. Setelah disetujui, Admin PT karyawan menekan **ACC peminjaman**. Baru saat itu status aset menjadi dipinjam, atas nama karyawan.
+5. Pengembalian diproses Admin PT pemilik aset.
+
+Selama menunggu ACC, aset dicadangkan: tidak bisa diajukan orang lain atau diserahkan tetap. Cadangan bisa dibatalkan oleh salah satu Admin PT. Jika asetnya ternyata ada di PT sendiri, langkah 3 dilewati.
+
+Karyawan tidak melihat daftar aset PT lain. Fitur ini memerlukan migration `add_asset_requests` (`npm run db:deploy`).
+
+### Peminjaman antar-PT
+
+Hanya Admin PT (dan Super Admin) yang dapat mengajukan ke PT lain. Contoh: Admin PT A meminjam laptop milik PT B. Peminjam tercatat atas nama Admin PT A.
+
+- **Yang memutuskan** hanya Admin PT B (pemilik aset) atau Super Admin.
+- **Admin PT A** dapat memantau pengajuan itu di menu Peminjaman, tetapi tidak dapat menyetujui, menolak, atau memproses pengembalian. Karyawan yang butuh aset PT lain memintanya lewat Admin PT-nya.
+- **Data yang terbuka lintas PT** hanya kode, nama, kategori, dan nama PT pemilik. Harga perolehan, serial number, catatan, pemegang, lampiran, histori, dan halaman detail aset PT lain tetap tertutup bagi Admin PT lain dan Karyawan.
+- **Aset yang sedang dipinjam** dari PT lain terlihat di menu Peminjaman, tidak di Daftar Aset peminjam.
+- **Notifikasi:** ikon lonceng Admin PT menampilkan permintaan barang karyawannya, pengajuan antar-PT yang menunggu keputusan, dan peminjaman yang menunggu ACC; klik untuk membuka menu Peminjaman. Daftar dimuat ulang setiap 30 detik. Peminjam belum mendapat notifikasi hasil keputusan, dan belum ada notifikasi email.
 
 ### Lampiran aset
 
@@ -577,6 +601,8 @@ Semua endpoint yang memuat data sensitif memerlukan autentikasi dan otorisasi se
 - Histori: `GET /api/assets/:id/history`.
 - Lampiran: `GET|POST /api/assets/:id/attachments`, `GET|DELETE /api/assets/:id/attachments/:attachmentId`.
 - Peminjaman: `GET|POST /api/borrowings`, `PATCH /api/borrowings/:id`.
+- Permintaan barang: `GET|POST /api/requests`, `PATCH /api/requests/:id`.
+- Aset yang dapat dipinjam (semua PT, data pengenal saja): `GET /api/assets/borrowable`.
 - Health: `GET /api/health`.
 
 Transisi penting aset dan peminjaman memakai transaksi database dan menulis histori. Endpoint bukan pengganti UI; akses langsung tetap harus mengikuti aturan otorisasi.

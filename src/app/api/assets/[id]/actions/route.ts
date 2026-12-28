@@ -37,6 +37,8 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
       let action: AssetAction;
       if (parsed.data.action === "ASSIGN") {
         if (current.status !== AssetStatus.AVAILABLE) throw new ActionError("Hanya aset tersedia yang dapat diserahkan.", 409);
+        const reserved = await tx.borrowing.findFirst({ where: { assetId: id, status: "OWNER_APPROVED" } });
+        if (reserved) throw new ActionError("Aset sudah disetujui untuk dipinjamkan. Batalkan dulu di menu Peminjaman.", 409);
         const target = await tx.user.findUnique({ where: { id: parsed.data.userId } });
         if (!target || target.companyId !== current.companyId || target.role === Role.MANAGEMENT || target.role === Role.SUPER_ADMIN) {
           throw new ActionError("Pemegang harus pengguna dari PT pemilik aset.", 400);
